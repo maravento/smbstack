@@ -4,9 +4,9 @@
 ////////////////////////////////////////////////////////////////////////////////
 //
 // smbstack - Shared Folder Browser
-// FILE: web/smbshared.php
+// FILE: web/smbshared.phpanan
 // https://github.com/maravento/smbstack
-//
+//a
 ////////////////////////////////////////////////////////////////////////////////
 
 // CSRF protection: no login is required by design (this is a guest-access
@@ -216,7 +216,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_FILES['upload']) || isset(
         $error     = is_array($files['error'])    ? $files['error'][$i]    : $files['error'];
         if ($error !== UPLOAD_ERR_OK) { $failed++; continue; }
         $orig_name = basename($orig_name);
-        $safe_name = preg_replace('/[^a-zA-Z0-9._\- ]/', '_', $orig_name);
+        $safe_name = preg_replace('/[^\p{L}\p{M}\p{N}._\- ]/u', '_', $orig_name);
+        if ($safe_name === null) $safe_name = '';
         $safe_name = strip_dangerous_extension($safe_name);
         if ($safe_name === '') $safe_name = 'upload_' . time() . '_' . $i;
         $parent = $tree ? upload_directory($full_path, $manifest['parents'][$i] ?? null, false) : $full_path;
@@ -284,7 +285,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['mkdir'])) {
         exit;
     }
     $dir_name = basename(trim($_POST['mkdir']));
-    $dir_name = preg_replace('/[^a-zA-Z0-9._\- ]/', '_', $dir_name);
+    $dir_name = preg_replace('/[^\p{L}\p{M}\p{N}._\- ]/u', '_', $dir_name);
+    if ($dir_name === null) {
+        header('Location: ?path=' . urlencode($request) . '&msg=error');
+        exit;
+    }
     $dir_name = trim($dir_name, '. ');
     if ($dir_name === '') {
         header('Location: ?path=' . urlencode($request) . '&msg=error');
@@ -320,7 +325,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['newfile'])) {
         exit;
     }
     $file_name = basename(trim($_POST['newfile']));
-    $file_name = preg_replace('/[^a-zA-Z0-9._\- ]/', '_', $file_name);
+    $file_name = preg_replace('/[^\p{L}\p{M}\p{N}._\- ]/u', '_', $file_name);
+    if ($file_name === null) {
+        header('Location: ?path=' . urlencode($request) . '&msg=error');
+        exit;
+    }
     // Same dangerous-extension guard as the upload handler, so a "new file"
     // can't be used to plant executable/script content either.
     $file_name = strip_dangerous_extension($file_name);
