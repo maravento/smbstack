@@ -100,7 +100,7 @@ check_requirements() {
             check_conflicts "web server" nginx lighttpd caddy
             check_conflicts "SMB server" ksmbd-tools
             check_conflicts "syslog" syslog-ng
-            check_port tcp 3092 "web interface"
+            check_port tcp "$default_panel_port" "web interface"
             prompt_smb_net_iface
             return 0
             ;;
@@ -115,6 +115,16 @@ check_requirements() {
             done
             choose_lan_interface "${SMB_IFACE:-}"
             check_static_lan "${SMB_IFACE:-}" "${SERVER_IP:-}"
+            local site_port
+            if ! grep -q '^SMB_PANEL_PORT=' "$smbstack_env"; then
+                SMB_PANEL_PORT="$default_panel_port"
+            elif ! valid_port "${SMB_PANEL_PORT:-}"; then
+                abort "SMB_PANEL_PORT invalid port -abort"
+            fi
+            site_port=$(panel_site_port)
+            if [ -n "$site_port" ] && [ "$site_port" != "$SMB_PANEL_PORT" ]; then
+                check_port tcp "$SMB_PANEL_PORT" "web interface"
+            fi
             ;;
     esac
     check_ipv4_interfaces
@@ -195,7 +205,7 @@ fi
 # dependencies
 # Every package the deployed components need. Installed by install_deps
 # in --install and --update.
-apt_deps=(python3-yaml apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php passwd libc-bin php php-cli logrotate acl openssl cron iproute2 sudo systemd util-linux zip python3 inotify-tools procps coreutils findutils sed grep rsyslog samba samba-common samba-common-bin smbclient winbind cifs-utils diffutils)
+apt_deps=(python3-yaml curl apache2 apache2-bin apache2-data apache2-doc apache2-utils libapache2-mod-php passwd libc-bin php php-cli logrotate acl openssl cron iproute2 sudo systemd util-linux zip unzip python3 inotify-tools procps coreutils findutils sed grep rsyslog samba samba-common samba-common-bin smbclient winbind cifs-utils diffutils)
 
 # check ipv4 interfaces
 list_ifaces() {
@@ -279,6 +289,9 @@ smbstack_etc="/etc/smbstack"
 smbstack_tools="$smbstack_etc/tools"
 smbstack_acl="$smbstack_etc/acl"
 smbstack_env="$smbstack_etc/smbstack.env"
+
+# Panel port written to smbstack.env at install time
+default_panel_port=3092
 
 # validation - one variable per thing validated; use directly with =~
 UH_UINT='^(0|[1-9][0-9]*)$'
@@ -497,12 +510,15 @@ update_stop_service() {
     case "$state" in
         active|reloading|activating|deactivating) update_services+=("$unit") ;;
         inactive|failed) ;;
-        *) update_error "unexpected service state: $unit ($state)" ;;
+        *)
+            log "ERROR: [1/2] $unit state: $state"
+            update_error "[2/2] unexpected service state"
+            ;;
     esac
     update_stopped_services+=("$unit")
     systemctl stop "$unit" || update_error "cannot stop service: $unit"
     state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
-    [ "$state" = inactive ] || {
+    [[ "$state" = inactive || "$state" = failed ]] || {
         log "ERROR: [1/2] $unit state: $state"
         update_error "[2/2] $unit did not stop"
     }
@@ -515,7 +531,7 @@ update_wait_jobs() {
     done
     for unit in "${update_stopped_services[@]}"; do
         state=$(systemctl show -p ActiveState --value "$unit") || update_error "cannot inspect stopped: $unit"
-        [ "$state" = inactive ] || update_error "service restarted in update: $unit"
+        [[ "$state" = inactive || "$state" = failed ]] || update_error "service restarted in update: $unit"
     done
 }
 
@@ -536,7 +552,7 @@ update_apply() {
         if [ -z "$source" ]; then
             if [ ! -d "$(dirname "$target")" ]; then
                 install -d -m 755 -o root -g root -- "$(dirname "$target")" \
-                    || update_error "cannot prepare destination parent: $(basename "$target")"
+                    || update_error "cannot create dir for $(basename "$target")"
             fi
             continue
         fi
@@ -678,14 +694,52 @@ register_project_cron() {
     local -a project_cron_lines=(
         "@weekly root find \"$shared_path/.recycle/\" -depth -mindepth 2 -mtime +6 -delete >/dev/null 2>&1"
         "@daily root find /var/www/smbstack/.size_cache -name \"*.cache\" -mmin +60 -delete >/dev/null 2>&1"
-        "*/5 * * * * root $smbstack_tools/smbload.sh"
         "@monthly root $smbstack_tools/smbbk.sh"
         "0 3 * * * root $smbstack_tools/smbreport.sh"
     )
-    if smbwatch_configured; then
-        project_cron_lines+=("@reboot root $smbstack_tools/smbwatch.sh --start")
-    fi
     cron_d_write "${project_cron_lines[@]}"
+}
+
+# SERVICES WATCHDOG
+# Shared by PyDHCP, Proxymon, SMBStack and UHM, and downloaded from vault.
+# --install keeps the one already present; --update replaces it. A failure
+# never aborts the installer: the project works without the watchdog.
+install_serviceswatch() {
+    local watch_url="https://raw.githubusercontent.com/maravento/vault/refs/heads/master/scripts/bash/serviceswatch.sh"
+    local watch_tmp watch_code watch_rc=0 watch_ok=0
+    if [ "$1" = install ] && [ -f /etc/scr/serviceswatch.sh ] && [ -f /etc/cron.d/serviceswatch ]; then
+        info "serviceswatch already installed"
+        return 0
+    fi
+    if watch_tmp=$(mktemp); then
+        watch_code=$(retry_cmd "download serviceswatch" curl -fsL --connect-timeout 15 --max-time 60 \
+            -w '%{http_code}' -o "$watch_tmp" "$watch_url") || watch_rc=$?
+        # Every attempt prints its code: keep the last one
+        watch_code="${watch_code: -3}"
+        case "${watch_code:-000}" in
+            2*) if (( watch_rc == 0 )); then
+                    log "SAVED: serviceswatch.sh"
+                    if [ "$(head -n 1 "$watch_tmp")" = '#!/bin/bash' ] && bash -n "$watch_tmp" 2>/dev/null \
+                        && bash "$watch_tmp" --install; then
+                        watch_ok=1
+                    fi
+                else
+                    log "PARTIAL: $watch_url"
+                fi ;;
+            000) log "TIMEOUT: $watch_url" ;;
+            5*) log "BUSY: $watch_code $watch_url" ;;
+            404|410) log "BROKEN: $watch_code $watch_url" ;;
+            *) log "HTTP_ERROR: $watch_code $watch_url" ;;
+        esac
+        rm -f -- "$watch_tmp"
+    fi
+    (( watch_ok )) && return 0
+    if [ -f /etc/scr/serviceswatch.sh ]; then
+        warn "serviceswatch not updated, old one kept -alert"
+    else
+        warn "serviceswatch missing; run --update later -alert"
+    fi
+    return 0
 }
 
 retry_cmd() {
@@ -754,6 +808,16 @@ PY
         err "[1/2] ${proto^^} port $port in use by another $role"
         abort "[2/2] stop that service before installing -abort"
     fi
+}
+
+valid_port() {
+    [[ "$1" =~ $UH_UINT ]] && [ "${#1}" -le 5 ] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+# Port of the installed panel site; empty when the site is missing
+panel_site_port() {
+    sed -nE 's/^[[:space:]]*<VirtualHost[[:space:]]+[^>]*:([0-9]+)>.*/\1/p' \
+        /etc/apache2/sites-available/smbweb.conf 2>/dev/null | head -n 1
 }
 
 query_port_listeners() {
@@ -1757,9 +1821,7 @@ configure_samba_account() {
     local samba_users change_password="" smb_pass smb_pass2
     samba_account="$local_user"
     samba_users=$(pdbedit -L) || abort "cannot read Samba accounts -abort"
-    samba_account_created=true
     if awk -F: -v name="$samba_account" '$1 == name {found=1} END {exit !found}' <<< "$samba_users"; then
-        samba_account_created=false
         echo "Samba account already exists: $samba_account"
         read -r -p "Change its password? [y/N]: " change_password || change_password=""
         case "${change_password,,}" in
@@ -1825,7 +1887,7 @@ EOF
     fi
     chown root:root "$apache_rotate" && chmod 644 "$apache_rotate" \
         || { warn "cannot set ${apache_rotate#/etc/} permissions -alert"; return 0; }
-    info "${apache_rotate#/etc/} replaced, previous kept as .bak -fixed"
+    info "${apache_rotate#/etc/} replaced, .bak kept -fixed"
 }
 
 install_project_logrotate() {
@@ -1898,11 +1960,9 @@ do_install() {
     usermod -aG sambashare "$local_user"
 
     # smbguest: dedicated unprivileged samba guest user
-    smbguest_created=false
     if ! id smbguest &>/dev/null; then
         useradd -r -s /bin/false smbguest \
             || abort "cannot create smbguest -abort"
-        smbguest_created=true
     else
         echo "Existing system account smbguest will be reused."
     fi
@@ -2028,14 +2088,12 @@ EOF
 
     local samba_users smb_guest_pass
     samba_users=$(pdbedit -L) || abort "cannot read Samba accounts -abort"
-    smbguest_account_created=false
     if ! awk -F: '$1 == "smbguest" {found=1} END {exit !found}' <<< "$samba_users"; then
         smb_guest_pass=$(openssl rand -base64 16) \
             || abort "cannot generate guest password -abort"
         printf '%s\n%s\n' "$smb_guest_pass" "$smb_guest_pass" | smbpasswd -a -s smbguest \
             || abort "cannot create guest Samba account -abort"
         unset smb_guest_pass
-        smbguest_account_created=true
     fi
 
     # veto list required by the include line in smb.conf. Open per rules.md 14:
@@ -2090,7 +2148,7 @@ EOF
     then
         chown root:root /etc/logrotate.d/rsyslog
         chmod 644 /etc/logrotate.d/rsyslog
-        info "logrotate.d/rsyslog replaced, previous kept as .bak -fixed"
+        info "logrotate.d/rsyslog replaced, .bak kept -fixed"
     else
         warn "cannot write logrotate.d/rsyslog -alert"
     fi
@@ -2099,7 +2157,7 @@ EOF
         warn "logrotate: samba config check failed -alert"
     fi
 
-    # service watchdog
+    # project tools
     mkdir -p "$smbstack_tools"
     if ! install -m 644 -o root -g root "$tools_dir/smbstackenv.sh" "$smbstack_tools/smbstackenv.sh"; then
         abort "cannot deploy smbstackenv.sh -abort"
@@ -2118,13 +2176,13 @@ EOF
         abort "[2/2] check the interface and run again -abort"
     fi
     # Drop any prior Listen line for this port (a stale IP or a bare
-    # "Listen 3092") before adding the current ones.
-    sed -i -E "/^Listen [^[:space:]]*:3092\$/d; /^Listen 3092\$/d" /etc/apache2/ports.conf
+    # "Listen <port>") before adding the current ones.
+    sed -i -E "/^Listen [^[:space:]]*:${default_panel_port}\$/d; /^Listen ${default_panel_port}\$/d" /etc/apache2/ports.conf
     # Loopback only, for a local tunnel daemon like cloudflared, which
     # connects to Apache via 127.0.0.1 (see TRUSTED_PROXIES). Not
     # reachable from the LAN.
-    echo "Listen 127.0.0.1:3092" >> /etc/apache2/ports.conf
-    info "Port 3092 bound to 127.0.0.1"
+    echo "Listen 127.0.0.1:${default_panel_port}" >> /etc/apache2/ports.conf
+    info "Port $default_panel_port bound to 127.0.0.1"
 
     for apache_php_ini in /etc/php/*/apache2/php.ini; do
         [ -f "$apache_php_ini" ] || continue
@@ -2166,12 +2224,11 @@ SHARED_PATH=$share_dir
 SMB_NET=$net_answer
 SMB_IFACE=$iface_answer
 SERVER_IP=$detected_ip
+# Web panel port. Run smbsetup.sh --update after changing it
+SMB_PANEL_PORT=$default_panel_port
 
 # Samba
 SMBNAME=$samba_account
-SMB_ACCOUNT_CREATED=$samba_account_created
-SMBGUEST_CREATED=$smbguest_created
-SMBGUEST_ACCOUNT_CREATED=$smbguest_account_created
 
 # Logs
 # MAX_LOG_LINES: maximum audit records returned by smbapi.php per request
@@ -2210,13 +2267,14 @@ ENV
     install_project_logrotate || abort "cannot configure smbstack log rotation -abort"
 
     register_project_cron "$share_dir" || abort "cannot write smbstack cron -abort"
+    install_serviceswatch install
 
     echo ""
     echo "Audit log : /var/log/samba/log.audit"
-    echo "Web panel : http://localhost:3092/"
-    echo "Shared web : http://localhost:3092/shared"
-    echo "Audit web : http://localhost:3092/audit"
-    echo "Report web : http://localhost:3092/report"
+    echo "Web panel : http://localhost:${default_panel_port}/"
+    echo "Shared web : http://localhost:${default_panel_port}/shared"
+    echo "Audit web : http://localhost:${default_panel_port}/audit"
+    echo "Report web : http://localhost:${default_panel_port}/report"
     echo "Shared dir : $share_dir"
     echo "Tools dir : $smbstack_tools"
     echo "Env file : $smbstack_env"
@@ -2232,7 +2290,12 @@ ENV
 # ------------------------------------------------------------------------------
 
 update_apache_port() {
-    local ports_file="$1" site_file="$2" bind_ip="$3" port="$4" status
+    local ports_file="$1" site_file="$2" bind_ip="$3" port="$4" status old_port
+    old_port=$(panel_site_port)
+    if [ -n "$old_port" ] && [ "$old_port" != "$port" ]; then
+        sed -i "/^Listen ${bind_ip}:${old_port}\$/d" "$ports_file" \
+            || update_error "cannot write Apache ports.conf"
+    fi
     sed -i -E "s/^([[:space:]]*<VirtualHost[[:space:]]+)[^>]+>/\1*:${port}>/" "$site_file" \
         || update_error "cannot configure Apache site port"
     if grep -Eq "^[[:space:]]*Listen[[:space:]]+([^[:space:]]*:)?${port}([[:space:]]|$)" "$ports_file"; then
@@ -2247,7 +2310,14 @@ update_apache_port() {
 
 do_update() {
     check_requirements update
+    local apache_missing=no
+    dpkg-query -W -f='${Status}' apache2 2>/dev/null | grep -q "ok installed" || apache_missing=yes
     install_deps
+    if [ "$apache_missing" = yes ]; then
+        # apache2-doc breaks after apache2 installs or upgrades
+        retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall apache2-doc \
+            || abort "cannot reinstall apache2-doc -abort"
+    fi
     [ -f "$smbstack_env" ] || abort "smbstack is not installed -abort"
     local SHARED_PATH=''
     load_smbstack_env "$smbstack_env" "$env_keys" || abort "cannot read smbstack.env -abort"
@@ -2256,11 +2326,13 @@ do_update() {
     for file in smbapi.php smbreport.html icon.svg smbaudit.html smbshared.php index.php smbaudit-diagnostic.php sw.js manifest.json; do
         update_file "$web_dir/$file" "$smbstack_web/$file" 644 www-data:www-data
     done
-    for file in smbload.sh smbbk.sh smbreport.sh smbwatch.sh smbstackenv.sh; do
+    for file in smbbk.sh smbreport.sh smbwatch.sh smbstackenv.sh; do
         mode=750
         [ "$file" != smbstackenv.sh ] || mode=644
         update_file "$tools_dir/$file" "$smbstack_tools/$file" "$mode" root:root
     done
+    # Wait for a running watchdog before copying files
+    update_jobs+=(/etc/scr/serviceswatch.sh)
     update_target "$smbstack_www/.size_cache" d700 www-data:www-data
     update_target /var/log/smbstack.log 640 root:adm
     update_target /etc/logrotate.d/smbstack
@@ -2270,6 +2342,7 @@ do_update() {
         || update_error "ports.conf is missing or invalid"
     [ -f /etc/apache2/sites-available/smbweb.conf ] && [ ! -L /etc/apache2/sites-available/smbweb.conf ] \
         || update_error "Apache site is missing or invalid"
+    update_target "$smbstack_env" 640 root:www-data
     update_target /etc/apache2/ports.conf
     update_target /etc/apache2/sites-available/smbweb.conf
     update_preflight
@@ -2287,7 +2360,13 @@ do_update() {
         chown root:root "$smbstack_acl/commonveto.txt" && chmod 644 "$smbstack_acl/commonveto.txt" \
             || update_error "cannot set permissions on commonveto.txt"
     fi
-    update_apache_port /etc/apache2/ports.conf /etc/apache2/sites-available/smbweb.conf 127.0.0.1 3092
+    update_apache_port /etc/apache2/ports.conf /etc/apache2/sites-available/smbweb.conf 127.0.0.1 "$SMB_PANEL_PORT"
+    if ! grep -q '^SMB_PANEL_PORT=' "$smbstack_env"; then
+        sed -i "0,/^SERVER_IP=/{/^SERVER_IP=/a SMB_PANEL_PORT=$SMB_PANEL_PORT
+        }" "$smbstack_env" && grep -q '^SMB_PANEL_PORT=' "$smbstack_env" \
+            || update_error "cannot add SMB_PANEL_PORT to smbstack.env"
+        info "SMB_PANEL_PORT added to smbstack.env"
+    fi
     apache2ctl configtest || update_error "Apache configuration invalid"
     local deploy_file escaped_user
     escaped_user=$(printf '%s' "$LOCAL_USER" | tr -d '\n' | sed 's/[&/\\|]/\\&/g')
@@ -2297,13 +2376,56 @@ do_update() {
     done
     install_project_logrotate || update_error "cannot configure smbstack log rotation"
     register_project_cron "$SHARED_PATH" || update_error "cannot regenerate smbstack cron"
+    if smbwatch_configured; then
+        bash "$smbstack_tools/smbwatch.sh" --unit || update_error "cannot update smbwatch.service"
+    fi
     update_finish
+    install_serviceswatch update
     info "smbstack updated"
 }
 
 # ------------------------------------------------------------------------------
 # UNINSTALL
 # ------------------------------------------------------------------------------
+
+# Fill remove_accounts with the Samba accounts the user chooses to remove.
+# smbguest is not listed: the preserved smb.conf still uses it.
+choose_samba_accounts() {
+    local samba_users account_answer account_number account_index
+    local -a samba_accounts=() account_numbers=()
+    if ! samba_users=$(pdbedit -L 2>/dev/null); then
+        warn "cannot read Samba accounts, none removed -alert"
+        return 0
+    fi
+    mapfile -t samba_accounts < <(awk -F: '$1 != "" && $1 != "smbguest" {print $1}' <<< "$samba_users")
+    (( ${#samba_accounts[@]} > 0 )) || return 0
+    echo "Samba accounts:"
+    for account_index in "${!samba_accounts[@]}"; do
+        echo " [$((account_index + 1))] ${samba_accounts[account_index]}"
+    done
+    while true; do
+        read -r -p "Accounts to remove (1,2 / all / Enter = none): " account_answer || account_answer=""
+        remove_accounts=()
+        case "${account_answer,,}" in
+            "") return 0 ;;
+            all) remove_accounts=("${samba_accounts[@]}"); return 0 ;;
+        esac
+        if [[ "$account_answer" =~ ^[0-9]+(\ *,\ *[0-9]+)*$ ]]; then
+            IFS=, read -r -a account_numbers <<< "${account_answer// /}"
+            for account_number in "${account_numbers[@]}"; do
+                if ! [[ "$account_number" =~ $UH_UINT ]] || [ "${#account_number}" -gt 5 ] \
+                    || [ "$account_number" -lt 1 ] || [ "$account_number" -gt "${#samba_accounts[@]}" ]; then
+                    remove_accounts=()
+                    break
+                fi
+                # Keyed by number, so a repeated one counts once
+                remove_accounts[account_number]="${samba_accounts[account_number - 1]}"
+            done
+            (( ${#remove_accounts[@]} == 0 )) || return 0
+        fi
+        info "invalid account selection -retry"
+    done
+}
 
 do_uninstall() {
     [ -f "$smbstack_env" ] || abort "SMBStack is not installed -abort"
@@ -2315,15 +2437,8 @@ do_uninstall() {
         y|yes) ;;
         *) info "uninstall cancelled"; log "INFO: smbsetup done"; exit 0 ;;
     esac
-    local account_flag
-    for account_flag in SMB_ACCOUNT_CREATED SMBGUEST_CREATED SMBGUEST_ACCOUNT_CREATED; do
-        grep -q "^${account_flag}=" "$smbstack_env" \
-            || abort "$account_flag missing line -abort"
-        case "${!account_flag:-}" in
-            true|false) ;;
-            *) abort "$account_flag must be true or false -abort" ;;
-        esac
-    done
+    local -a remove_accounts=()
+    choose_samba_accounts
     local config_lock="/var/lock/smbstack-smbwatch-config.lock"
     if [[ -L "$config_lock" ]] \
         || ! (umask 077; : >> "$config_lock") \
@@ -2346,26 +2461,38 @@ do_uninstall() {
     uninstall_shared_path=""
     if [ -f "$smbstack_env" ]; then
         load_smbstack_env "$smbstack_env" "$env_keys"
-        if [ "$SMB_ACCOUNT_CREATED" = true ] && [ -n "${SMBNAME:-}" ]; then
-            pdbedit -x "$SMBNAME" 2>/dev/null \
-                || warn "cannot remove Samba user $SMBNAME -alert"
-        fi
         uninstall_shared_path="${SHARED_PATH:-}"
     fi
+    local account_name
+    for account_name in "${remove_accounts[@]}"; do
+        if pdbedit -x "$account_name" >/dev/null 2>&1; then
+            info "removed Samba user $account_name"
+        else
+            warn "cannot remove Samba user $account_name -alert"
+        fi
+    done
     # smbguest stays, with its Samba account and home ACL: the preserved
     # smb.conf still names it (guest account, force user). See the README.
     setfacl -x u:www-data "/home/${LOCAL_USER:-$local_user}" 2>/dev/null || true
 
     # apache sites
+    local panel_port
     a2dissite -q smbweb.conf &>/dev/null
-    # Removes the <SERVER_IP>:3092 + 127.0.0.1:3092 pair install added.
-    # Anchored to the fixed port 3092, which is unique to this project,
-    # not to a specific IP.
-    sed -i '/^Listen .*:3092$/d' /etc/apache2/ports.conf
+    # Removes the Listen lines of the panel port, whatever their address.
+    # The site holds the port in use; the env may be edited without --update.
+    panel_port=$(panel_site_port)
+    [ -n "$panel_port" ] || panel_port="${SMB_PANEL_PORT:-}"
+    if valid_port "$panel_port"; then
+        sed -i "/^Listen .*:${panel_port}\$/d" /etc/apache2/ports.conf
+    fi
     rm -f /etc/apache2/sites-available/smbweb.conf
 
     # Stop SMBwatch before removing the project configuration and cron file.
     [ -x "$smbstack_tools/smbwatch.sh" ] && "$smbstack_tools/smbwatch.sh" --stop 2>/dev/null || true
+    if [ -f /etc/systemd/system/smbwatch.service ]; then
+        systemctl disable smbwatch.service 2>/dev/null || true
+        rm -f /etc/systemd/system/smbwatch.service && info "Removed smbwatch.service"
+    fi
 
     # project web directory
     rm -rf "$smbstack_www"
@@ -2379,7 +2506,7 @@ do_uninstall() {
     # logrotate
     rm -f /etc/logrotate.d/smbstack && info "Removed /etc/logrotate.d/smbstack"
     rm -f /etc/logrotate.d/smbwatch && info "Removed /etc/logrotate.d/smbwatch"
-    rm -f -- /var/log/smbstack.log /var/log/smbstack.log.* /var/log/smbwatch.log /var/log/smbwatch.log.* /var/log/smbload.log && info "Removed smbstack, smbwatch and smbload logs"
+    rm -f -- /var/log/smbstack.log /var/log/smbstack.log.* /var/log/smbwatch.log /var/log/smbwatch.log.* && info "Removed smbstack and smbwatch logs"
 
     # smb.conf, rsyslog.conf, logrotate.d/samba and rsyslog and smbd.service
     # stay as they are: they may hold user data. Their .bak copies remain.
@@ -2391,6 +2518,9 @@ do_uninstall() {
     systemctl daemon-reload
     systemctl restart apache2 rsyslog || abort "cannot restart apache2 or rsyslog -abort"
 
+    if [ -f /etc/scr/serviceswatch.sh ]; then
+        bash /etc/scr/serviceswatch.sh --uninstall || warn "cannot remove serviceswatch -alert"
+    fi
 }
 
 # ------------------------------------------------------------------------------
@@ -2409,7 +2539,10 @@ do_status() {
 
     echo ""
     echo "=== Apache Ports ==="
-    for probe_port in 3092; do
+    [ ! -f "$smbstack_env" ] || load_smbstack_env "$smbstack_env" SMB_PANEL_PORT
+    valid_port "${SMB_PANEL_PORT:-}" || echo "SMB_PANEL_PORT missing or invalid"
+    for probe_port in "${SMB_PANEL_PORT:-}"; do
+        valid_port "$probe_port" || continue
         local port_listeners
         if ! port_listeners=$(query_port_listeners tcp "$probe_port"); then
             echo ":$probe_port UNKNOWN"
@@ -2473,7 +2606,7 @@ show_menu() {
 # LOAD_CONF
 # Load the shared configuration reader
 source "$tools_dir/smbstackenv.sh"
-env_keys='LOCAL_USER SHARED_NAME SHARED_PATH SMB_NET SMB_IFACE SMBNAME SERVER_IP SMB_ACCOUNT_CREATED SMBGUEST_CREATED SMBGUEST_ACCOUNT_CREATED'
+env_keys='LOCAL_USER SHARED_NAME SHARED_PATH SMB_NET SMB_IFACE SMBNAME SERVER_IP SMB_PANEL_PORT'
 
 # ------------------------------------------------------------------------------
 # ACTIONS

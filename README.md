@@ -72,10 +72,10 @@ FILE: README.md
 
 - Apache2 and PHP (`apache2`, `apache2-bin`, `apache2-data`, `apache2-doc`, `apache2-utils`, `libapache2-mod-php`, `php`); `smbsetup.sh --install` then reinstalls `apache2-doc`
 - `rsyslog`, `logrotate`
-- `acl`, `openssl`, `cron`, `iproute2`, `sudo`, `systemd`, `util-linux`, `zip`, `python3`, `python3-yaml`, `passwd`, `libc-bin`, `diffutils` (checked by `smbsetup.sh`)
+- `acl`, `curl`, `openssl`, `cron`, `iproute2`, `sudo`, `systemd`, `util-linux`, `zip`, `unzip`, `python3`, `python3-yaml`, `passwd`, `libc-bin`, `diffutils` (checked by `smbsetup.sh`)
 - `inotify-tools`, `procps`, `coreutils`, `findutils`, `cron`, `util-linux`, `sed`, `grep` (checked by `tools/smbwatch.sh`)
-- `procps`, `samba`, `winbind`, `util-linux`, `coreutils`, `sed`, `systemd`, `grep` (checked by `tools/smbload.sh`)
-- `zip`, `coreutils`, `findutils`, `util-linux`, `cron`, `diffutils`, `grep` (checked by `tools/smbbk.sh`)
+- `coreutils`, `findutils`, `grep`, `systemd`, `util-linux` (checked by `serviceswatch.sh`)
+- `zip`, `unzip`, `iproute2`, `coreutils`, `findutils`, `util-linux`, `cron`, `diffutils`, `grep` (checked by `tools/smbbk.sh`)
 - `findutils`, `coreutils`, `util-linux`, `cron`, `php-cli`, `grep` (checked by `tools/smbreport.sh`)
 
 ```bash
@@ -94,7 +94,7 @@ The Samba packages (`samba`, `samba-common`, `samba-common-bin`, `smbclient`, `w
       <strong>Important</strong>
       <ul>
         <li>Fresh installation aborts if SMBStack is already installed. Existing Samba packages and accounts are reused. Before installing packages, the installer lists existing Samba, Apache/PHP, rsyslog and rotation configurations it will modify and asks for confirmation. No cancels; Enter or Yes saves adjacent <code>.bak</code> copies and continues.</li>
-        <li>An existing Samba account keeps its password unless the administrator chooses to change it. An existing shared folder is reported and its permissions are checked without replacing its contents. Uninstall removes only accounts created by SMBStack; reused accounts are preserved.</li>
+        <li>An existing Samba account keeps its password unless the administrator chooses to change it. An existing shared folder is reported and its permissions are checked without replacing its contents. Uninstall asks which Samba accounts to remove; Enter removes none.</li>
         <li>The installer aborts if <code>nginx</code>, <code>lighttpd</code>, <code>caddy</code>, <code>ksmbd-tools</code> or <code>syslog-ng</code> are installed.</li>
         <li>The web panel listens on port <code>3092</code>, registered by <a href="https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.txt">IANA</a> as Unassigned.</li>
       </ul>
@@ -103,7 +103,7 @@ The Samba packages (`samba`, `samba-common`, `samba-common-bin`, `smbclient`, `w
       <strong>Importante</strong>
       <ul>
         <li>La instalación nueva aborta si SMBStack ya está instalado. Reutiliza los paquetes y cuentas existentes de Samba. Antes de instalar paquetes, enumera las configuraciones existentes de Samba, Apache/PHP, rsyslog y rotación que modificará y pide confirmación. No cancela; Enter o Sí guarda copias <code>.bak</code> junto a los originales y continúa.</li>
-        <li>Una cuenta Samba existente conserva su contraseña salvo que el administrador elija cambiarla. Si la compartida existe, informa y comprueba sus permisos sin reemplazar su contenido. La desinstalación elimina únicamente las cuentas creadas por SMBStack; conserva las reutilizadas.</li>
+        <li>Una cuenta Samba existente conserva su contraseña salvo que el administrador elija cambiarla. Si la compartida existe, informa y comprueba sus permisos sin reemplazar su contenido. La desinstalación pregunta qué cuentas de Samba borrar; Enter no borra ninguna.</li>
         <li>El instalador aborta si <code>nginx</code>, <code>lighttpd</code>, <code>caddy</code>, <code>ksmbd-tools</code> o <code>syslog-ng</code> están instalados.</li>
         <li>El panel web escucha en el puerto <code>3092</code>, registrado por <a href="https://www.iana.org/assignments/service-names-port-numbers/service-names-port-numbers.txt">IANA</a> como Sin asignar.</li>
       </ul>
@@ -127,8 +127,7 @@ smbstack/
 │
 ├── tools/                          # deployed to: /etc/smbstack/tools [0755 root:root]
 │   ├── smbstackenv.sh              # shared Bash configuration reader [0644 root:root]
-│   ├── smbbk.sh                    # Configuration backup for smbstack [0750 root:root]
-│   ├── smbload.sh                  # Service watchdog (smbd + winbind + smbwatch) [0750 root:root]
+│   ├── smbbk.sh                    # Configuration backup and restore for smbstack [0750 root:root]
 │   ├── smbreport.sh                # Disk usage report for the shared folder (daily cron) [0750 root:root]
 │   └── smbwatch.sh                 # Shared folder size monitor (self-managed) [0750 root:root]
 │
@@ -161,13 +160,21 @@ smbstack/
 └── smbweb.conf                     # link to ../sites-available/smbweb.conf [0777 root:root]
 
 /etc/cron.d/
+├── serviceswatch                   # shared watchdog task [0644 root:root]
 ├── smbstack                        # scheduled tasks [0644 root:root]
 └── smbstack.lock                   # cron writer lock [0600 root:root]
 
 /etc/logrotate.d/
 ├── samba                           # Samba log rotation [0644 root:root]
+├── serviceswatch                   # shared watchdog log rotation [0644 root:root]
 ├── smbstack                        # SMBstack log rotation [0644 root:root]
 └── smbwatch                        # folder monitor log rotation [0644 root:root]
+
+/etc/scr/
+└── serviceswatch.sh                # shared services watchdog, downloaded from vault [0750 root:root]
+
+/etc/systemd/system/
+└── smbwatch.service                # folder monitor service, written by smbwatch.sh [0644 root:root]
 
 /etc/bak/smbstack/                  # last three configuration backups [0700 root:root]
 
@@ -176,7 +183,7 @@ smbstack/
 │   ├── log.audit                   # Samba audit log [0660 root:adm]
 │   └── log.samba                   # Samba log, initial permissions [0660 root:adm]
 ├── smbwatch.log                    # folder monitor log [0640 root:root]
-├── smbload.log                     # service watchdog log, observed [0644 root:root]
+├── serviceswatch.log               # shared watchdog log [0640 root:adm after rotation]
 └── smbstack.log                    # backup and report log [0640 root:adm]
 
 smbsetup.log                        # installer log, reset each run
@@ -217,7 +224,7 @@ sudo bash smbsetup.sh
 
 | SCOPE | ALCANCE |
 |---|---|
-| <ul> <li>Installs and configures Samba with a shared folder, recycle bin and group permissions.</li> <li>Configures audit logging through <code>rsyslog</code> to <code>/var/log/samba/log.audit</code>.</li> <li>Deploys a web panel with three tabs at <code>http://localhost:3092/</code>: shared folder, audit log and disk usage report.</li> <li>Configures <code>logrotate</code> for the Samba logs.</li> <li>Installs the <code>smbload.sh</code> service monitor, which cron runs every five minutes.</li> <li>Includes <code>smbwatch.sh</code>, a shared folder size monitor managed separately from the installer.</li> <li>Provides a configuration backup tool (<code>smbbk.sh</code>), run through cron monthly.</li> <li>Installs a disk usage report (<code>smbreport.sh</code>), run through cron daily at 03:00.</li> <li>Saves the installation configuration to <code>/etc/smbstack/smbstack.env</code> for future updates.</li> <li>Keeps NetBIOS disabled by default. It can be enabled manually if required; see the NetBIOS section.</li> </ul> | <ul> <li>Instala y configura Samba con una carpeta compartida, papelera de reciclaje y permisos de grupo.</li> <li>Configura la auditoría mediante <code>rsyslog</code> en <code>/var/log/samba/log.audit</code>.</li> <li>Despliega un panel web con tres pestañas en <code>http://localhost:3092/</code>: carpeta compartida, registro de auditoría e informe de uso de disco.</li> <li>Configura <code>logrotate</code> para los registros de Samba.</li> <li>Instala el supervisor de servicios <code>smbload.sh</code>, que cron ejecuta cada cinco minutos.</li> <li>Incluye <code>smbwatch.sh</code>, un monitor de espacio que se administra por separado y no depende del instalador.</li> <li>Proporciona una herramienta de respaldo de configuración (<code>smbbk.sh</code>), ejecutada mediante cron mensualmente.</li> <li>Instala un informe de uso de disco (<code>smbreport.sh</code>), ejecutado mediante cron diariamente a las 03:00.</li> <li>Guarda la configuración de la instalación en <code>/etc/smbstack/smbstack.env</code> para futuras actualizaciones.</li> <li>Mantiene NetBIOS deshabilitado por defecto. Puede activarse manualmente si es necesario; consulte la sección NetBIOS.</li> </ul> |
+| <ul> <li>Installs and configures Samba with a shared folder, recycle bin and group permissions.</li> <li>Configures audit logging through <code>rsyslog</code> to <code>/var/log/samba/log.audit</code>.</li> <li>Deploys a web panel with three tabs at <code>http://localhost:3092/</code>: shared folder, audit log and disk usage report.</li> <li>Configures <code>logrotate</code> for the Samba logs.</li> <li>Downloads and installs the shared <code>serviceswatch.sh</code> watchdog if it is missing. Cron runs it every minute.</li> <li>Includes <code>smbwatch.sh</code>, a shared folder size monitor managed separately from the installer.</li> <li>Provides a configuration backup tool (<code>smbbk.sh</code>), run through cron monthly.</li> <li>Installs a disk usage report (<code>smbreport.sh</code>), run through cron daily at 03:00.</li> <li>Saves the installation configuration to <code>/etc/smbstack/smbstack.env</code> for future updates.</li> <li>Keeps NetBIOS disabled by default. It can be enabled manually if required; see the NetBIOS section.</li> </ul> | <ul> <li>Instala y configura Samba con una carpeta compartida, papelera de reciclaje y permisos de grupo.</li> <li>Configura la auditoría mediante <code>rsyslog</code> en <code>/var/log/samba/log.audit</code>.</li> <li>Despliega un panel web con tres pestañas en <code>http://localhost:3092/</code>: carpeta compartida, registro de auditoría e informe de uso de disco.</li> <li>Configura <code>logrotate</code> para los registros de Samba.</li> <li>Descarga e instala el vigilante compartido <code>serviceswatch.sh</code> si no existe. Cron lo ejecuta cada minuto.</li> <li>Incluye <code>smbwatch.sh</code>, un monitor de espacio que se administra por separado y no depende del instalador.</li> <li>Proporciona una herramienta de respaldo de configuración (<code>smbbk.sh</code>), ejecutada mediante cron mensualmente.</li> <li>Instala un informe de uso de disco (<code>smbreport.sh</code>), ejecutado mediante cron diariamente a las 03:00.</li> <li>Guarda la configuración de la instalación en <code>/etc/smbstack/smbstack.env</code> para futuras actualizaciones.</li> <li>Mantiene NetBIOS deshabilitado por defecto. Puede activarse manualmente si es necesario; consulte la sección NetBIOS.</li> </ul> |
 | **OUT OF SCOPE** | **FUERA DE ALCANCE** |
 | <ul> <li>Active Directory / domain controller.</li> <li>Multiple shared folders.</li> <li>Custom paths outside <code>/home/$local_user/</code> (require manual editing).</li> <li>IPv6.</li> <li>LDAP.</li> </ul> | <ul> <li>Active Directory / controlador de dominio.</li> <li>Múltiples carpetas compartidas.</li> <li>Rutas personalizadas fuera de <code>/home/$local_user/</code> (requieren edición manual).</li> <li>IPv6.</li> <li>LDAP.</li> </ul> |
 
@@ -229,8 +236,8 @@ sudo bash smbsetup.sh
 
 <table width="100%">
   <tr>
-    <td style="width: 50%; vertical-align: top;">Update checks Apache port <code>3092</code> and adds a missing <code>Listen</code>. It aligns the installed VirtualHost port and validates Apache before resuming services.</td>
-    <td style="width: 50%; vertical-align: top;">La actualización comprueba el puerto <code>3092</code> de Apache y añade el <code>Listen</code> ausente. Ajusta el puerto del VirtualHost instalado y valida Apache antes de reanudar los servicios.</td>
+    <td style="width: 50%; vertical-align: top;">Update applies the <code>SMB_PANEL_PORT</code> port to Apache and adds a missing <code>Listen</code>. If the port changed, it removes the previous <code>Listen</code> on <code>127.0.0.1</code>. It aborts if the new port is in use or invalid. It aligns the installed VirtualHost port and validates Apache before resuming services.</td>
+    <td style="width: 50%; vertical-align: top;">La actualización aplica a Apache el puerto de <code>SMB_PANEL_PORT</code> y añade el <code>Listen</code> ausente. Si el puerto cambió, quita el <code>Listen</code> anterior en <code>127.0.0.1</code>. Aborta si el puerto nuevo está ocupado o es inválido. Ajusta el puerto del VirtualHost instalado y valida Apache antes de reanudar los servicios.</td>
   </tr>
 </table>
 
@@ -296,7 +303,7 @@ sudo bash smbsetup.sh
 | `conf/smb.conf` | ⛔ not touched (user-customized) | ⛔ preserved (contains user data); see the note below |
 | `/etc/rsyslog.conf`, `/etc/logrotate.d/samba`, `/etc/logrotate.d/rsyslog`, `/lib/systemd/system/smbd.service` | ⛔ not touched | ⛔ preserved; see the note below |
 | `conf/fullaudit.conf` | ⛔ not touched (user-customized) | ✅ removed |
-| `conf/smbweb.conf` | Preserved; VirtualHost ports set to `3092` / Conservado; puertos de VirtualHost ajustados a `3092` | ✅ removed |
+| `conf/smbweb.conf` | Preserved; VirtualHost ports set to `SMB_PANEL_PORT` / Conservado; puertos de VirtualHost ajustados a `SMB_PANEL_PORT` | ✅ removed |
 | `web/index.php` | ✅ overwritten | ✅ removed |
 | `web/smbaudit.html` | ✅ overwritten | ✅ removed |
 | `web/smbapi.php` | ✅ overwritten | ✅ removed |
@@ -306,14 +313,15 @@ sudo bash smbsetup.sh
 | `web/sw.js` | ✅ overwritten | ✅ removed |
 | `web/icon.svg` | ✅ overwritten | ✅ removed |
 | `tools/smbbk.sh` | ✅ overwritten | ✅ removed (its cron entry is deregistered first) |
-| `tools/smbload.sh` | ✅ overwritten | ✅ removed |
 | `tools/smbreport.sh` | ✅ overwritten | ✅ removed (its cron entry is deregistered first) |
 | `tools/smbwatch.sh` | ✅ overwritten | ✅ removed |
-| `/etc/smbstack/smbstack.env` | ⛔ preserved | ✅ removed |
-| Logs `/var/log/smbstack.log`, `/var/log/smbwatch.log` and `/var/log/smbload.log` | ⛔ preserved | ✅ removed |
+| `smbwatch.service` | ✅ rewritten if smbwatch is installed | ✅ removed |
+| `/etc/scr/serviceswatch.sh` | ✅ overwritten | ✅ removed only if PyDHCP, Proxymon and UHM are not installed |
+| `/etc/smbstack/smbstack.env` | ⛔ preserved; adds `SMB_PANEL_PORT` if missing / conservado; añade `SMB_PANEL_PORT` si falta | ✅ removed |
+| Logs `/var/log/smbstack.log` and `/var/log/smbwatch.log` | ⛔ preserved | ✅ removed |
 | `www-data` ACL on the user's home | ⛔ preserved | ✅ removed |
 | Shared folder (`/home/$local_user/shared/`) | ⛔ never touched | ⛔ never touched |
-| Administrator's Samba account | ⛔ preserved | ✅ removed only if SMBStack created it |
+| Samba accounts, except `smbguest` | ⛔ preserved | Asks which ones to remove; Enter removes none / Pregunta cuáles borrar; Enter no borra ninguna |
 | `smbguest` system user, its Samba account and its ACL on the user's home | ⛔ preserved | ⛔ preserved: the preserved `smb.conf` still uses it; see the note below |
 | APT packages (Samba, Apache, PHP and the rest of the installer list) | ✅ missing ones installed | ⛔ preserved |
 
@@ -322,10 +330,10 @@ sudo bash smbsetup.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <code>--uninstall</code> removes all of SMBStack, including <code>smbstack.env</code>. Samba and rsyslog stay, with <code>smb.conf</code>, <code>rsyslog.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> and <code>smbd.service</code> as SMBStack left them. The shared folder and the <code>smbguest</code> user also stay. They hold user data.
+      <code>--uninstall</code> removes all of SMBStack, including <code>smbstack.env</code>. Samba and rsyslog stay, with <code>smb.conf</code>, <code>rsyslog.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> and <code>smbd.service</code> as SMBStack left them. The shared folder and the <code>smbguest</code> user also stay. They hold user data.<br><br>It lists the Samba accounts of the server, except <code>smbguest</code>, and asks which ones to remove: numbers separated by commas, <code>all</code>, or Enter for none. Only the Samba account is removed; the Linux user and its files stay.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <code>--uninstall</code> elimina todo SMBStack, incluido <code>smbstack.env</code>. Samba y rsyslog quedan, con <code>smb.conf</code>, <code>rsyslog.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> y <code>smbd.service</code> tal como los dejó SMBStack. También quedan la carpeta compartida y el usuario <code>smbguest</code>. Contienen datos del usuario.
+      <code>--uninstall</code> elimina todo SMBStack, incluido <code>smbstack.env</code>. Samba y rsyslog quedan, con <code>smb.conf</code>, <code>rsyslog.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> y <code>smbd.service</code> tal como los dejó SMBStack. También quedan la carpeta compartida y el usuario <code>smbguest</code>. Contienen datos del usuario.<br><br>Muestra las cuentas de Samba del servidor, excepto <code>smbguest</code>, y pregunta cuáles borrar: números separados por comas, <code>all</code> para todas, o Enter para ninguna. Solo se borra la cuenta de Samba; el usuario de Linux y sus archivos se quedan.
     </td>
   </tr>
 </table>
@@ -348,10 +356,10 @@ sudo bash smbsetup.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      Before updating, <code>--update</code> runs <code>tools/smbbk.sh</code> to back up the installation to <code>BACKUP_DIR</code>, which must be <code>/etc/bak/smbstack</code>. It replaces the web application and tools. It preserves the installed Samba and rsyslog configuration. For Apache, it preserves <code>smbweb.conf</code> while setting its VirtualHost ports to <code>3092</code>, and adds <code>Listen 127.0.0.1:3092</code> to <code>ports.conf</code> if no listener for that port exists. It also regenerates project cron entries and log rotation rules. It repairs the owner and mode of <code>/etc/smbstack/acl</code> and <code>commonveto.txt</code>, without rewriting the list.
+      Before updating, <code>--update</code> runs <code>tools/smbbk.sh</code> to back up the installation to <code>BACKUP_DIR</code>, which must be <code>/etc/bak/smbstack</code>. It replaces the web application and tools. It preserves the installed Samba and rsyslog configuration. For Apache, it preserves <code>smbweb.conf</code> while setting its VirtualHost ports to <code>SMB_PANEL_PORT</code>, and adds <code>Listen 127.0.0.1:&lt;port&gt;</code> to <code>ports.conf</code> if no listener for that port exists. It also regenerates project cron entries and log rotation rules. It repairs the owner and mode of <code>/etc/smbstack/acl</code> and <code>commonveto.txt</code>, without rewriting the list. It adds <code>SMB_PANEL_PORT=3092</code> to <code>smbstack.env</code> if the key is missing; the other lines stay the same.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Antes de actualizar, <code>--update</code> ejecuta <code>tools/smbbk.sh</code> para respaldar la instalación en <code>BACKUP_DIR</code>, que debe ser <code>/etc/bak/smbstack</code>. Reemplaza la aplicación web y las herramientas. Conserva la configuración instalada de Samba y rsyslog. Para Apache, conserva <code>smbweb.conf</code> y ajusta sus puertos de VirtualHost a <code>3092</code>; añade <code>Listen 127.0.0.1:3092</code> a <code>ports.conf</code> si no existe una escucha para ese puerto. También regenera las entradas cron y las reglas de rotación de registros del proyecto. Repara el propietario y los permisos de <code>/etc/smbstack/acl</code> y <code>commonveto.txt</code>, sin reescribir la lista.
+      Antes de actualizar, <code>--update</code> ejecuta <code>tools/smbbk.sh</code> para respaldar la instalación en <code>BACKUP_DIR</code>, que debe ser <code>/etc/bak/smbstack</code>. Reemplaza la aplicación web y las herramientas. Conserva la configuración instalada de Samba y rsyslog. Para Apache, conserva <code>smbweb.conf</code> y ajusta sus puertos de VirtualHost a <code>SMB_PANEL_PORT</code>; añade <code>Listen 127.0.0.1:&lt;puerto&gt;</code> a <code>ports.conf</code> si no existe una escucha para ese puerto. También regenera las entradas cron y las reglas de rotación de registros del proyecto. Repara el propietario y los permisos de <code>/etc/smbstack/acl</code> y <code>commonveto.txt</code>, sin reescribir la lista. Añade <code>SMB_PANEL_PORT=3092</code> a <code>smbstack.env</code> si falta la clave; las demás líneas no cambian.
     </td>
   </tr>
 </table>
@@ -365,10 +373,10 @@ sudo bash smbsetup.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      Shows the status of the <code>smbd</code> and <code>winbind</code> services, the status of Apache port <code>3092</code>, the last five audit log entries and a <code>testparm</code> summary.
+      Shows the status of the <code>smbd</code> and <code>winbind</code> services, the status of the <code>SMB_PANEL_PORT</code> port, the last five audit log entries and a <code>testparm</code> summary.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Muestra el estado de los servicios <code>smbd</code> y <code>winbind</code>, el estado del puerto <code>3092</code> de Apache, las últimas cinco entradas del registro de auditoría y un resumen de <code>testparm</code>.
+      Muestra el estado de los servicios <code>smbd</code> y <code>winbind</code>, el estado del puerto <code>SMB_PANEL_PORT</code>, las últimas cinco entradas del registro de auditoría y un resumen de <code>testparm</code>.
     </td>
   </tr>
 </table>
@@ -434,8 +442,8 @@ sudo bash smbsetup.sh --status
 | `SMB_NET` | `smbsetup.sh` | LAN subnet in CIDR form allowed to reach the share | Subred LAN en formato CIDR autorizada a acceder al recurso |
 | `SMB_IFACE` | `smbsetup.sh` | Interface Samba binds to | Interfaz a la que se enlaza Samba |
 | `SERVER_IP` | `smbsetup.sh`, `smbapi.php` | Server's own IPv4 on that interface. `smbapi.php` accepts it as an allowed CORS origin | IPv4 del servidor en esa interfaz. `smbapi.php` la acepta como origen CORS permitido |
+| `SMB_PANEL_PORT` | `smbsetup.sh` | Web panel port, default `3092`, written without asking. To change it, edit this value and run `smbsetup.sh --update` | Puerto del panel web, por defecto `3092`, escrito sin preguntar. Para cambiarlo, edite este valor y ejecute `smbsetup.sh --update` |
 | `SMBNAME` | `smbsetup.sh` | Samba account used for the share | Cuenta de Samba utilizada para el recurso |
-| `SMB_ACCOUNT_CREATED`, `SMBGUEST_CREATED`, `SMBGUEST_ACCOUNT_CREATED` | `smbsetup.sh` | Boolean ownership flags for the user's Samba account, the guest system account and the guest Samba account. Uninstall preserves accounts it did not create | Indicadores booleanos de creación de la cuenta Samba del usuario, la cuenta de sistema invitada y la cuenta Samba invitada. La desinstalación conserva las cuentas que no creó |
 | `SMBREPORT_TOP_ROWS`, `SMBREPORT_TOP_FILES` | `smbreport.sh` | Report ranking limits. Defaults: `30` rows and `50` files, written automatically without questions. Positive integers without leading zeros. Changing these defaults is not recommended. | Límites de los listados del informe. Valores iniciales: `30` filas y `50` archivos, escritos automáticamente sin preguntas. Enteros positivos sin ceros iniciales. No se recomienda modificarlos. |
 | `MAX_LOG_LINES` | `smbapi.php`, `smbaudit-diagnostic.php` | Maximum audit records returned by `smbapi.php` per request; default `50000`. It reads the current log and then up to seven `.gz` rotations until the limit is reached. The CLI diagnostic uses the same value for the current log. The audit viewer's own request uses a fixed limit in its JavaScript, so raising this does not change what the UI asks for | Máximo de registros de auditoría devueltos por `smbapi.php` por petición; valor predeterminado `50000`. Lee el log vigente y después hasta siete rotaciones `.gz` hasta alcanzar el límite. El diagnóstico CLI usa el mismo valor para el log vigente. La petición del visor usa un límite fijo en su JavaScript, así que subir esta clave no cambia lo que pide la interfaz |
 | `TRUSTED_PROXIES` | `smbshared.php` | IPv4 addresses, comma-separated, whose `REMOTE_ADDR` is trusted to carry the real client IP in a header; default `127.0.0.1` | Direcciones IPv4 separadas por comas cuyo `REMOTE_ADDR` se considera fiable para traer la IP real del cliente en un encabezado; valor predeterminado `127.0.0.1` |
@@ -547,7 +555,7 @@ sudo pdbedit -L
 |---------|------------|
 | SMB (LAN clients) | `recycle:touch_mtime = yes` in `smb.conf` |
 | Web interface (Apache) | `web/smbshared.php`, applied recursively so a recycled folder carries its contents |
-| Size-limit watchdog | `touch` after the move, in `tools/smbwatch.sh` |
+| Size-limit watchdog | `touch` after the move, in `tools/smbwatch.sh`; applied recursively to folders moved from the root |
 
 > A restored item therefore carries the date it was recycled, not its original one.
 >
@@ -714,37 +722,42 @@ sudo cat /etc/cron.d/smbstack
 
 ---
 
-### smbload
+### serviceswatch
 
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <code>smbload.sh</code> is a service watchdog that checks that <code>smbd</code> and <code>winbind</code> are running. Neither unit has a <code>Restart=</code> policy configured, so they are not restarted automatically when they stop.<br><br>It also checks that <code>smbwatch.sh</code> is still running and restarts it if it has stopped.<br><br>The installer adds <code>smbload.sh</code> to cron automatically. It runs every five minutes from <code>/etc/smbstack/tools/</code>.
+      <code>serviceswatch.sh</code> restarts stopped services. It is shared by PyDHCP, Proxymon, SMBStack and UHM, and a server has only one copy in <code>/etc/scr/</code>. Cron runs it every minute.<br><br>For SMBStack it checks <code>smbd</code>, <code>winbind</code>, <code>rsyslog</code> and <code>apache2</code>. It ignores services that are missing or disabled.<br><br>If a restart fails, it waits ten minutes before trying that service again. It does nothing while a project update is in progress.<br><br>The installer downloads it from <a href="https://raw.githubusercontent.com/maravento/vault/master/scripts/bash/serviceswatch.sh">vault</a> only if it is missing, and <code>--update</code> replaces it with the current version. If the download fails, the installer warns and continues; run <code>--update</code> later to get it. Uninstalling removes it only when none of the four projects remains.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <code>smbload.sh</code> es un watchdog de servicios que comprueba que <code>smbd</code> y <code>winbind</code> estén en ejecución. Ninguna de las dos unidades tiene configurada una política <code>Restart=</code>, por lo que no se reinician automáticamente cuando se detienen.<br><br>También comprueba que <code>smbwatch.sh</code> siga ejecutándose y lo reinicia si ha dejado de hacerlo.<br><br>El instalador registra automáticamente <code>smbload.sh</code> en cron para que se ejecute cada cinco minutos desde <code>/etc/smbstack/tools/</code>.
+      <code>serviceswatch.sh</code> levanta los servicios detenidos. Lo comparten PyDHCP, Proxymon, SMBStack y UHM, y un servidor tiene una sola copia en <code>/etc/scr/</code>. Cron lo ejecuta cada minuto.<br><br>Para SMBStack revisa <code>smbd</code>, <code>winbind</code>, <code>rsyslog</code> y <code>apache2</code>. Ignora los servicios que no existen o están deshabilitados.<br><br>Si un reinicio falla, espera diez minutos antes de volver a intentarlo con ese servicio. No hace nada mientras se actualiza un proyecto.<br><br>El instalador lo descarga de <a href="https://raw.githubusercontent.com/maravento/vault/master/scripts/bash/serviceswatch.sh">vault</a> solo si no existe, y <code>--update</code> lo reemplaza por la versión actual. Si la descarga falla, el instalador avisa y continúa; ejecute <code>--update</code> después para obtenerlo. La desinstalación lo quita solo cuando no queda ninguno de los cuatro proyectos.
     </td>
   </tr>
 </table>
 
 ```bash
-# sudo cat /etc/cron.d/smbstack
-*/5 * * * * root /etc/smbstack/tools/smbload.sh
+# sudo cat /etc/cron.d/serviceswatch
+* * * * * root /etc/scr/serviceswatch.sh
 ```
 
-> `smbload.sh` only reads whether `smbstack.env` contains `WATCH_LIMIT_GB` or `WATCH_EXCLUDE`. Without either key, that is, before `smbwatch.sh --install` has been run, it leaves the watcher alone. Otherwise it checks whether the watcher is running and calls `smbwatch.sh --start` if it is not. It skips that restart while `smbwatch.sh --install`, `smbwatch.sh --uninstall` or `smbsetup.sh --uninstall` holds the configuration lock. If `--start` fails, for example on an invalid key, `smbload.sh` logs a `-alert` warning pointing at `smbwatch.log`, where the failure is named.
+```text
+2026-12-16 11:08:01 WARNING: smbd is down -alert
+2026-12-16 11:08:02 INFO: smbd restarted -fixed
+```
+
+> To stop a service for maintenance, disable it too: `sudo systemctl disable --now smbd`. Otherwise it starts again within a minute.
 >
-> `smbload.sh` solo lee si `smbstack.env` contiene `WATCH_LIMIT_GB` o `WATCH_EXCLUDE`. Sin ninguna de las dos, es decir, antes de ejecutar `smbwatch.sh --install`, no toca el vigilante. En otro caso comprueba si el vigilante corre y llama a `smbwatch.sh --start` si no. Omite ese reinicio mientras `smbwatch.sh --install`, `smbwatch.sh --uninstall` o `smbsetup.sh --uninstall` retiene el bloqueo de configuración. Si `--start` falla, por ejemplo por una clave inválida, `smbload.sh` registra un aviso `-alert` que apunta a `smbwatch.log`, donde se nombra el fallo.
+> Para detener un servicio por mantenimiento, deshabilítalo también: `sudo systemctl disable --now smbd`. De lo contrario, vuelve a arrancar en un minuto.
 
 ### smbwatch
 
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <code>smbwatch.sh</code> monitors first-level subfolders and their contents in real time with <code>inotifywait</code>.<br><br>If a folder exceeds its configured size limit, a newly completed or moved-in file is moved to <code>.recycle/smbwatch/&lt;YYYYMMDD&gt;/</code>. This channel is separate from <code>.recycle/smbguest/</code> and <code>.recycle/www-data/</code>. See <em>Recycle bin channels</em>.<br><br><code>smbwatch.sh</code> is managed independently of the installer, through five actions: <code>--install</code>, <code>--uninstall</code>, <code>--start</code>, <code>--stop</code> and <code>--status</code>.<br><br><code>--install</code> asks for the two values, registers the <code>@reboot</code> entry and starts the watcher. It requires an interactive terminal and is run once. <code>--uninstall</code> asks for confirmation before removing its cron entry, stopping the watcher and deleting its four keys.<br><br><strong>Caution:</strong> Do not modify <code>smbstack.env</code> until SMBwatch removal finishes.<br><br><code>--start</code> never writes: it validates the keys and launches the watcher. If a key is missing or invalid it aborts, naming each failure and telling the operator to run <code>--install</code> first. This is the action cron runs on every boot, and the one <code>smbload.sh</code> uses to restart a stopped watcher.<br><br>The folder list is built once, when the watcher starts. First-level folders can only be created by the administrator from the server shell, since SMB clients and the web panel are blocked at the share root. After creating one, run <code>--stop</code> and <code>--start</code> so the new folder is monitored.
+      <code>smbwatch.sh</code> monitors first-level subfolders and their contents in real time with <code>inotifywait</code>.<br><br>If a folder exceeds its configured size limit, a newly completed or moved-in file is moved to <code>.recycle/smbwatch/&lt;YYYYMMDD&gt;/</code>. This channel is separate from <code>.recycle/smbguest/</code> and <code>.recycle/www-data/</code>. See <em>Recycle bin channels</em>.<br><br><code>smbwatch.sh</code> is managed independently of the installer, through five actions: <code>--install</code>, <code>--uninstall</code>, <code>--start</code>, <code>--stop</code> and <code>--status</code>.<br><br><code>--install</code> asks for the two values, creates and starts <code>smbwatch.service</code>. It requires an interactive terminal and is run once. <code>--uninstall</code> asks for confirmation before stopping the watcher, removing its service and deleting its four keys.<br><br><strong>Caution:</strong> Do not modify <code>smbstack.env</code> until SMBwatch removal finishes.<br><br><code>--start</code> and <code>--stop</code> start and stop <code>smbwatch.service</code>. At each start the watcher validates the keys. If a key is missing or invalid it aborts and names each failure in <code>/var/log/smbwatch.log</code>.<br><br>systemd starts the watcher on every boot and restarts it if it fails. The wait between attempts grows from 10 seconds to 5 minutes.<br><br>The folder list is built once, when the watcher starts. First-level folders can only be created by the administrator from the server shell, since SMB clients and the web panel are blocked at the share root. After creating one, run <code>--stop</code> and <code>--start</code> so the new folder is monitored.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <code>smbwatch.sh</code> vigila en tiempo real las carpetas de primer nivel y su contenido mediante <code>inotifywait</code>.<br><br>Si una carpeta supera el límite configurado, mueve a <code>.recycle/smbwatch/&lt;AAAAMMDD&gt;/</code> los archivos que acaban de terminar de escribirse o que acaban de llegar. Este canal es independiente de <code>.recycle/smbguest/</code> y <code>.recycle/www-data/</code>. Consulta la sección <em>Recycle bin channels</em>.<br><br><code>smbwatch.sh</code> se administra de forma independiente del instalador, mediante cinco acciones: <code>--install</code>, <code>--uninstall</code>, <code>--start</code>, <code>--stop</code> y <code>--status</code>.<br><br><code>--install</code> solicita los dos valores, registra el inicio automático con <code>@reboot</code> y arranca el monitor. Requiere una terminal interactiva y se ejecuta una vez. <code>--uninstall</code> pide confirmación antes de eliminar la entrada de cron, detener el monitor y borrar sus cuatro claves.<br><br><strong>Advertencia:</strong> No modifiques <code>smbstack.env</code> hasta que termine la desinstalación de SMBwatch.<br><br><code>--start</code> nunca escribe: valida las claves y lanza el vigilante. Si falta una clave o es inválida, aborta nombrando cada fallo e indicando que se ejecute <code>--install</code> primero. Esta es la acción que cron ejecuta en cada arranque, y la que usa <code>smbload.sh</code> para reiniciar un vigilante detenido.<br><br>La lista de carpetas se construye una sola vez, al arrancar el vigilante. Las carpetas de primer nivel solo las crea el administrador desde la consola del servidor, porque los clientes SMB y el panel web no pueden escribir en la raíz del recurso. Después de crear una, ejecuta <code>--stop</code> y <code>--start</code> para que quede vigilada.
+      <code>smbwatch.sh</code> vigila en tiempo real las carpetas de primer nivel y su contenido mediante <code>inotifywait</code>.<br><br>Si una carpeta supera el límite configurado, mueve a <code>.recycle/smbwatch/&lt;AAAAMMDD&gt;/</code> los archivos que acaban de terminar de escribirse o que acaban de llegar. Este canal es independiente de <code>.recycle/smbguest/</code> y <code>.recycle/www-data/</code>. Consulta la sección <em>Recycle bin channels</em>.<br><br><code>smbwatch.sh</code> se administra de forma independiente del instalador, mediante cinco acciones: <code>--install</code>, <code>--uninstall</code>, <code>--start</code>, <code>--stop</code> y <code>--status</code>.<br><br><code>--install</code> solicita los dos valores, crea y arranca <code>smbwatch.service</code>. Requiere una terminal interactiva y se ejecuta una vez. <code>--uninstall</code> pide confirmación antes de detener el monitor, eliminar su servicio y borrar sus cuatro claves.<br><br><strong>Advertencia:</strong> No modifiques <code>smbstack.env</code> hasta que termine la desinstalación de SMBwatch.<br><br><code>--start</code> y <code>--stop</code> arrancan y detienen <code>smbwatch.service</code>. En cada arranque el vigilante valida las claves. Si falta una clave o es inválida, aborta y nombra cada fallo en <code>/var/log/smbwatch.log</code>.<br><br>systemd arranca el vigilante con el servidor y lo vuelve a levantar si falla. La espera entre intentos crece de 10 segundos a 5 minutos.<br><br>La lista de carpetas se construye una sola vez, al arrancar el vigilante. Las carpetas de primer nivel solo las crea el administrador desde la consola del servidor, porque los clientes SMB y el panel web no pueden escribir en la raíz del recurso. Después de crear una, ejecuta <code>--stop</code> y <code>--start</code> para que quede vigilada.
     </td>
   </tr>
 </table>
@@ -797,7 +810,7 @@ sudo cat /etc/cron.d/smbstack
 
 ```bash
 # Install (interactive: asks for the limit and the exclusions, writes the four
-# WATCH keys, adds the @reboot cron entry and starts the watcher). Run this
+# WATCH keys, creates smbwatch.service and starts it). Run this
 # once, from a terminal.
 sudo /etc/smbstack/tools/smbwatch.sh --install
 
@@ -810,7 +823,7 @@ sudo /etc/smbstack/tools/smbwatch.sh --stop
 # Status (reports whether the watcher is running)
 sudo /etc/smbstack/tools/smbwatch.sh --status
 
-# Uninstall (asks for confirmation, stops it, removes the cron entry and the four keys)
+# Uninstall (asks for confirmation, stops it, removes the service and the four keys)
 sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 ```
 
@@ -838,10 +851,10 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <strong>After an update.</strong> <code>smbsetup.sh --update</code> replaces <code>smbwatch.sh</code> but never edits <code>smbstack.env</code>. An installation made before <code>WATCH_ROOT_SYSTEM</code> existed lacks that key, so <code>--start</code> aborts and <code>smbload.sh</code> logs <code>smbwatch restart FAILED</code> every 5 minutes. Add the line to <code>/etc/smbstack/smbstack.env</code>, inside the SMBWATCH block, with the default value from the table above. Then run <code>smbwatch.sh --start</code>, or wait for <code>smbload.sh</code> to start it. Running <code>smbwatch.sh --install</code> also adds the key, but asks again for the limit and the exclusions.
+      <strong>After an update.</strong> <code>smbsetup.sh --update</code> replaces <code>smbwatch.sh</code> but does not add <code>smbwatch.sh</code> keys to <code>smbstack.env</code>. An installation made before <code>WATCH_ROOT_SYSTEM</code> existed lacks that key, so the watcher aborts at every start. Add the line to <code>/etc/smbstack/smbstack.env</code>, inside the SMBWATCH block, with the default value from the table above. Then run <code>smbwatch.sh --start</code>, or wait for systemd to start it. Running <code>smbwatch.sh --install</code> also adds the key, but asks again for the limit and the exclusions.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <strong>Después de una actualización.</strong> <code>smbsetup.sh --update</code> reemplaza <code>smbwatch.sh</code> pero nunca edita <code>smbstack.env</code>. Una instalación hecha antes de que existiera <code>WATCH_ROOT_SYSTEM</code> no tiene esa clave, así que <code>--start</code> aborta y <code>smbload.sh</code> registra <code>smbwatch restart FAILED</code> cada 5 minutos. Agrega la línea a <code>/etc/smbstack/smbstack.env</code>, dentro del bloque SMBWATCH, con el valor por defecto de la tabla anterior. Luego ejecuta <code>smbwatch.sh --start</code>, o espera a que <code>smbload.sh</code> lo arranque. Ejecutar <code>smbwatch.sh --install</code> también añade la clave, pero vuelve a preguntar el límite y las exclusiones.
+      <strong>Después de una actualización.</strong> <code>smbsetup.sh --update</code> reemplaza <code>smbwatch.sh</code> pero no añade claves de <code>smbwatch.sh</code> a <code>smbstack.env</code>. Una instalación hecha antes de que existiera <code>WATCH_ROOT_SYSTEM</code> no tiene esa clave, así que el vigilante aborta en cada arranque. Agrega la línea a <code>/etc/smbstack/smbstack.env</code>, dentro del bloque SMBWATCH, con el valor por defecto de la tabla anterior. Luego ejecuta <code>smbwatch.sh --start</code>, o espera a que systemd lo arranque. Ejecutar <code>smbwatch.sh --install</code> también añade la clave, pero vuelve a preguntar el límite y las exclusiones.
     </td>
   </tr>
 </table>
@@ -864,9 +877,9 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
   </tr>
 </table>
 
-> `install` registers the reboot entry; `uninstall` removes it. `stop` stops the current watcher. `smbload.sh` can restart it during its next check.
+> `--install` enables the start on boot; `--uninstall` removes it. After `--stop`, the watcher stays stopped until `--start` or the next boot.
 >
-> `install` registra el arranque automático; `uninstall` lo retira. `stop` detiene el monitor actual. `smbload.sh` puede reiniciarlo durante su próxima comprobación.
+> `--install` activa el arranque con el servidor; `--uninstall` lo retira. Después de `--stop`, el monitor sigue detenido hasta `--start` o el próximo arranque.
 
 ### smbbk
 
@@ -874,13 +887,26 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 |---|---|
 | `smbbk.sh` creates a single compressed archive with SMBstack's configuration. It contains: <ul> <li>The project install tree.</li> <li>`smb.conf` and the audit ACL.</li> <li>Samba's private user database.</li> <li>The Apache VirtualHost and ports configuration.</li> <li>The `rsyslog` audit rule and the `logrotate` configurations.</li> <li>The `smbd.service` unit and the project cron file, `/etc/cron.d/smbstack`.</li> <li>A snapshot of the `smbguest` and `sambashare` users and groups.</li> </ul> It does not back up the shared folder's data, the logs or the ACLs of the shared folder itself. It only keeps the configuration needed to reproduce the stack. | `smbbk.sh` crea un único archivo comprimido con la configuración de SMBstack. Contiene: <ul> <li>El árbol de instalación del proyecto.</li> <li>`smb.conf` y la ACL de auditoría.</li> <li>La base de datos privada de usuarios de Samba.</li> <li>El VirtualHost y la configuración de puertos de Apache.</li> <li>La regla de auditoría de `rsyslog` y las configuraciones de `logrotate`.</li> <li>La unidad `smbd.service` y el archivo de tareas del proyecto, `/etc/cron.d/smbstack`.</li> <li>Una instantánea de los usuarios y grupos `smbguest` y `sambashare`.</li> </ul> No respalda los datos de la carpeta compartida, los registros ni las ACL de la propia carpeta compartida. Solo conserva la configuración necesaria para reproducir el stack. |
 | `smbbk.sh` reads `BACKUP_DIR` from `smbstack.env` (Backup block). It must be `/etc/bak/smbstack`, a directory exclusive to `smbbk.sh`. Any other value aborts before anything is created, written or deleted. After publishing the archive, other contents are deleted and the three most recent archives are kept. | `smbbk.sh` lee `BACKUP_DIR` de `smbstack.env` (bloque Backup). Debe ser `/etc/bak/smbstack`, un directorio exclusivo de `smbbk.sh`. Cualquier otro valor aborta antes de crear, escribir o borrar nada. Tras publicar el respaldo, se elimina el resto del contenido y se conservan los tres respaldos más recientes. |
-| Backs up SMBstack into `/etc/bak/smbstack/smbbk_<YYYYMMDD_HHMMSS>.zip`, keeping up to 3 archives. Paths that do not exist are skipped. Restore by unzipping it over `/`. | Respalda SMBstack en `/etc/bak/smbstack/smbbk_<YYYYMMDD_HHMMSS>.zip`, conservando hasta 3 comprimidos. Las rutas que no existan se omiten. Para restaurar, descomprímalo sobre `/`. |
+| Backs up SMBstack into `/etc/bak/smbstack/smbbk_<YYYYMMDD_HHMMSS>.zip`, keeping up to 3 archives. Paths that do not exist are skipped. Use `--restore` to restore one. | Respalda SMBstack en `/etc/bak/smbstack/smbbk_<YYYYMMDD_HHMMSS>.zip`, conservando hasta 3 comprimidos. Las rutas que no existan se omiten. Para restaurar uno, use `--restore`. |
 
 | Command | Description | Descripción |
 |---|---|---|
 | `sudo bash smbbk.sh` | Create a backup now | Crear una copia ahora |
 | `sudo bash smbbk.sh --install` | Register the `@monthly` cron entry | Registrar la entrada mensual en cron |
 | `sudo bash smbbk.sh --uninstall` | Remove the cron entry, keeping the archives | Quitar la entrada de cron, conservando los comprimidos |
+| `sudo bash smbbk.sh --restore` | Restore a backup chosen from the list | Restaurar una copia elegida de la lista |
+
+#### Restore
+
+| Description | Descripción |
+|---|---|
+| **Steps**. `--restore` lists the backups by date and asks you to choose one; Enter cancels. It shows what it replaces and asks you to type `RESTORE`. It then makes a new backup and stops if that fails. SMBstack must be installed. It works even if `smbstack.env` is missing or damaged. | **Pasos**. `--restore` lista las copias por fecha y pide elegir una; Enter cancela. Muestra lo que reemplaza y pide escribir `RESTORE`. Después crea una copia nueva y se detiene si falla. SMBstack debe estar instalado. Funciona aunque `smbstack.env` falte o esté dañado. |
+| **Restored**. `/etc/smbstack`, `/var/www/smbstack`, `smb.conf`, `smbweb.conf`, the `rsyslog` audit rule, the project `logrotate` and cron files, and `smbwatch` with its folder list. Shared folders added to `smb.conf` after the backup are lost. | **Se restaura**. `/etc/smbstack`, `/var/www/smbstack`, `smb.conf`, `smbweb.conf`, la regla de auditoría de `rsyslog`, los archivos de `logrotate` y cron del proyecto, y `smbwatch` con su lista de carpetas. Se pierden las carpetas compartidas añadidas a `smb.conf` después de la copia. |
+| **Not restored**. Samba accounts and passwords, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, and the Samba and rsyslog log rotation. The current disk usage report is kept. Files that exist now and are not in the backup are kept. | **No se restaura**. Las cuentas y contraseñas de Samba, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, y la rotación de registros de Samba y rsyslog. Se conserva el informe de uso de disco actual. Los archivos que existen hoy y no están en la copia se conservan. |
+| **smbwatch**. If the backup includes it, it is enabled and started, even if it was uninstalled later. If the backup does not include it, an installed `smbwatch` stays stopped and a warning asks you to run its `--install`. | **smbwatch**. Si la copia lo incluye, se activa y se inicia, aunque se haya desinstalado después. Si la copia no lo incluye, el `smbwatch` instalado queda detenido y un aviso pide ejecutar su `--install`. |
+| **Refused**. A damaged backup, one with unexpected files, one whose `smbstack.env` is invalid or has another `BACKUP_DIR`, one with an invalid `smb.conf`, or one whose user, shared folder or LAN IP does not exist on this server. | **Se rechaza**. Una copia dañada, una con archivos inesperados, una cuyo `smbstack.env` es inválido o tiene otro `BACKUP_DIR`, una con un `smb.conf` inválido, o una cuyo usuario, carpeta compartida o IP LAN no existe en este servidor. |
+| **Interruption**. Samba restarts, so open files are disconnected for a few seconds. If the restore fails, the message says what to do: repeat it, or choose the newest backup. After a failed restore the chosen backup is kept, so there can be more than three until the next backup or restore that ends well. | **Interrupción**. Samba se reinicia, así que los archivos abiertos se desconectan unos segundos. Si la restauración falla, el mensaje indica qué hacer: repetirla o elegir la copia más nueva. Tras una restauración fallida se conserva la copia elegida; puede haber más de tres hasta el siguiente respaldo o restauración que termine bien. |
+| **After a failed update**. A failed `smbsetup.sh --update` leaves the project cron file paused. `--restore` activates it again and starts Apache. Choose a backup made before the failure: one made during the pause does not include the cron file. `--restore` does not run while `smbsetup.sh` is running. | **Después de una actualización fallida**. Un `smbsetup.sh --update` fallido deja en pausa el archivo cron del proyecto. `--restore` lo activa de nuevo e inicia Apache. Elija una copia anterior al fallo: una hecha durante la pausa no incluye el archivo cron. `--restore` no se ejecuta mientras `smbsetup.sh` esté en marcha. |
 
 #### Backup types
 
@@ -958,10 +984,10 @@ EOF
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      Every cron entry of the project lives in <code>/etc/cron.d/smbstack</code>. <code>smbsetup.sh</code>, <code>tools/smbwatch.sh</code>, <code>tools/smbreport.sh</code> and <code>tools/smbbk.sh</code> add or remove their own line in that file.<br><br>Each line names the user that runs the task, as required by the <code>/etc/cron.d</code> format. The scripts add or remove only their own entries in <code>/etc/cron.d/smbstack</code>.<br><br><code>--uninstall</code> deletes the file.
+      Every cron entry of the project lives in <code>/etc/cron.d/smbstack</code>. The shared watchdog has its own file, <code>/etc/cron.d/serviceswatch</code>. <code>smbsetup.sh</code>, <code>tools/smbreport.sh</code> and <code>tools/smbbk.sh</code> add or remove their own line in that file.<br><br>Each line names the user that runs the task, as required by the <code>/etc/cron.d</code> format. The scripts add or remove only their own entries in <code>/etc/cron.d/smbstack</code>.<br><br><code>--uninstall</code> deletes the file.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Todas las entradas de cron del proyecto viven en <code>/etc/cron.d/smbstack</code>. <code>smbsetup.sh</code>, <code>tools/smbwatch.sh</code>, <code>tools/smbreport.sh</code> y <code>tools/smbbk.sh</code> agregan o eliminan su propia línea en ese archivo.<br><br>Cada línea indica el usuario que ejecutará la tarea, como requiere el formato de <code>/etc/cron.d</code>. Los scripts agregan o eliminan únicamente sus propias entradas en <code>/etc/cron.d/smbstack</code>.<br><br><code>--uninstall</code> elimina el archivo.
+      Todas las entradas de cron del proyecto viven en <code>/etc/cron.d/smbstack</code>. El vigilante compartido tiene su propio archivo, <code>/etc/cron.d/serviceswatch</code>. <code>smbsetup.sh</code>, <code>tools/smbreport.sh</code> y <code>tools/smbbk.sh</code> agregan o eliminan su propia línea en ese archivo.<br><br>Cada línea indica el usuario que ejecutará la tarea, como requiere el formato de <code>/etc/cron.d</code>. Los scripts agregan o eliminan únicamente sus propias entradas en <code>/etc/cron.d/smbstack</code>.<br><br><code>--uninstall</code> elimina el archivo.
     </td>
   </tr>
 </table>

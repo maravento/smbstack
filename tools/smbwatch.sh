@@ -8,10 +8,10 @@
 #
 # USAGE:
 # COMMAND                            ACTION
-# sudo bash smbwatch.sh --install    Ask for the keys and --start the watcher
-# sudo bash smbwatch.sh --uninstall  Confirm removal of the cron entry and keys
-# sudo bash smbwatch.sh --start      Start the watcher
-# sudo bash smbwatch.sh --stop       Stop the watcher
+# sudo bash smbwatch.sh --install    Ask for the keys, enable and start the service
+# sudo bash smbwatch.sh --uninstall  Confirm removal of the service and keys
+# sudo bash smbwatch.sh --start      Start the service
+# sudo bash smbwatch.sh --stop       Stop the service
 # sudo bash smbwatch.sh --status     Report whether the watcher runs
 #
 # LOG: /var/log/smbwatch.log
@@ -50,7 +50,7 @@ if ! command -v awk >/dev/null 2>&1; then
     log "ERROR: awk is not installed -abort"
     exit 1
 fi
-for dep_pkg in inotify-tools procps coreutils findutils cron util-linux sed grep; do
+for dep_pkg in inotify-tools procps coreutils findutils systemd util-linux sed grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" != *"ok installed"* ]]; then
         log "ERROR: dependency '$dep_pkg' is not installed -abort"
         exit 1
@@ -68,6 +68,8 @@ run_dir="/run"
 mkdir -p "$run_dir"
 pid_file="$run_dir/smbstack-smbwatch.pid"
 state_file="$run_dir/smbstack-smbwatch.state"
+service_name="smbwatch.service"
+service_file="/etc/systemd/system/$service_name"
 
 # validation - use canonical validators directly with =~
 UH_UINT='^(0|[1-9][0-9]*)$'
@@ -77,42 +79,41 @@ UH_ENTRY_NAME='^[A-Za-z0-9]([A-Za-z0-9 ._-]*[A-Za-z0-9_-])?$'
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
-# CRON_D
-# Replace one task; retain other project tasks and serialize writers.
-cron_d_set() (
-    local match="$1" line="$2"
-    local cron_file="/etc/cron.d/smbstack"
-    local cron_tmp cron_status
+# SERVICE
+# Write the systemd unit. A crash restarts in 10 seconds; repeated failures
+# space the retries up to 5 minutes, so a missing mount does not fill the log.
+write_service() {
+    local service_tmp
+    service_tmp=$(mktemp "${service_file}.XXXXXX") || return 1
+    if cat > "$service_tmp" <<EOF && chmod 644 "$service_tmp" && chown root:root "$service_tmp" \
+        && mv -fT -- "$service_tmp" "$service_file"
+[Unit]
+Description=SMBStack shared folder watcher
+After=local-fs.target remote-fs.target
+StartLimitIntervalSec=0
 
-    [ -n "$match" ] || return 1
-    [ ! -L "$cron_file" ] || return 1
-    [ ! -e "$cron_file" ] || [ -f "$cron_file" ] || return 1
-    [ ! -L "${cron_file}.lock" ] || return 1
-    (umask 077; : >> "${cron_file}.lock") || return 1
-    exec 201>"${cron_file}.lock" || return 1
-    flock -x 201 || return 1
-    if [ -e "${cron_file}.update-disabled" ] && [ "${UPDATE_CRON_OWNER:-}" != "$$" ]; then
+[Service]
+Type=forking
+PIDFile=$pid_file
+ExecStart=$script_path --daemon
+Restart=always
+RestartSec=10
+RestartSteps=5
+RestartMaxDelaySec=300
+TimeoutStartSec=120
+StandardOutput=null
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    then
+        systemctl daemon-reload
+    else
+        rm -f -- "$service_tmp"
         return 1
     fi
-
-    cron_tmp=$(mktemp "${cron_file}.XXXXXX") || return 1
-    trap 'rm -f -- "$cron_tmp"' EXIT
-    if [ -f "$cron_file" ]; then
-        grep -vF -- "$match" "$cron_file" > "$cron_tmp" || {
-            cron_status=$?
-            [ "$cron_status" -eq 1 ] || return 1
-        }
-    fi
-    if [ -n "$line" ]; then
-        printf '%s\n' "$line" >> "$cron_tmp" || return 1
-    fi
-    if [ -s "$cron_tmp" ]; then
-        chmod 644 "$cron_tmp" && chown root:root "$cron_tmp" || return 1
-        mv -fT -- "$cron_tmp" "$cron_file" || return 1
-    else
-        rm -f -- "$cron_file" || return 1
-    fi
-)
+}
 
 # $! only captures the PID of the last stage of the "inotifywait | while read"
 # pipeline (the subshell), not inotifywait itself. Guard against that PID
@@ -174,7 +175,7 @@ handle_new_file() {
         install -d -o root -g root -m 755 "$dest_path"
 
         if [ -f "$new_file" ]; then
-            if ! mv -f --backup=numbered "$new_file" \
+            if ! mv -fT --backup=numbered -- "$new_file" \
                 "$dest_path/$(basename "$new_file")"; then
                 log "WARNING: cannot recycle $(basename "$new_file") -alert"
                 return 1
@@ -182,7 +183,8 @@ handle_new_file() {
             touch -h "$dest_path/$(basename "$new_file")"
             log "INFO: moved to recycle: $(basename "$new_file")"
         elif [ -d "$new_file" ] && [ -z "$(ls -A "$new_file")" ]; then
-            if ! mv -f "$new_file" "$dest_path/$(basename "$new_file")"; then
+            if ! mv -fT --backup=numbered -- "$new_file" \
+                "$dest_path/$(basename "$new_file")"; then
                 log "WARNING: cannot recycle $(basename "$new_file") -alert"
                 return 1
             fi
@@ -228,11 +230,13 @@ handle_root_entry() {
 
     dest_path="$recycle_dir/$(date +%Y%m%d)"
     install -d -o root -g root -m 755 "$recycle_dir" "$dest_path"
-    if ! mv -f --backup=numbered "$root_entry" "$dest_path/$entry_name"; then
+    if ! mv -fT --backup=numbered -- "$root_entry" "$dest_path/$entry_name"; then
         log "WARNING: cannot recycle $entry_name -alert"
         return 1
     fi
-    touch -h "$dest_path/$entry_name"
+    # the weekly cleanup checks the date of every item inside the folder
+    find -P "$dest_path/$entry_name" -exec touch -h -- {} + \
+        || log "WARNING: cannot update dates of $entry_name -alert"
     log "INFO: moved from root to recycle: $entry_name"
 }
 
@@ -382,8 +386,8 @@ lock_watch_config() {
 }
 
 # The only action that writes a key. It asks the operator, writes both WATCH
-# keys into smbstack.env, registers the @reboot cron entry and then starts the
-# watcher. A .env is written by an installer or by the administrator, never by
+# keys into smbstack.env, writes the systemd unit and then enables and starts
+# it. A .env is written by an installer or by the administrator, never by
 # a script in normal operation.
 install_module() {
     local input_limit input_exclude watch_header_added
@@ -459,26 +463,30 @@ install_module() {
             echo "# =============================================================================" >> "$smbstack_env"
         fi
 
-        cron_d_set "$script_path" "@reboot root $script_path --start" || { log "ERROR: cannot write smbstack cron -abort"; exit 1; }
-        log "INFO: smbwatch cron registered, runs @reboot"
+        write_service || { log "ERROR: cannot write $service_name -abort"; exit 1; }
     ) || exit 1
 
-    start
+    systemctl enable "$service_name" || { log "ERROR: cannot enable $service_name -abort"; exit 1; }
+    # restart: a running watcher must load the new keys
+    systemctl restart "$service_name" || { log "ERROR: $service_name failed to start -abort"; exit 1; }
+    log "INFO: $service_name enabled and running"
 }
 
 # ------------------------------------------------------------------------------
 # UNINSTALL
 # ------------------------------------------------------------------------------
 
-# Drops the cron entry, stops the watcher and removes both WATCH keys, so a
+# Stops and removes the service and removes both WATCH keys, so a
 # later install starts from a clean state.
 uninstall_module() (
     lock_watch_config
 
-    cron_d_set "$script_path" "" || { log "ERROR: cannot write smbstack cron -abort"; exit 1; }
-    log "INFO: smbwatch cron removed (@reboot)"
-
-    stop
+    if [ -f "$service_file" ]; then
+        systemctl disable --now "$service_name" || { log "ERROR: cannot stop $service_name -abort"; exit 1; }
+        rm -f -- "$service_file" "$state_file"
+        systemctl daemon-reload
+        log "INFO: $service_name removed"
+    fi
 
     # Both edits go to a temporary file published with one rename. An empty block
     # is removed whole; a block with operator lines keeps them.
@@ -500,8 +508,23 @@ uninstall_module() (
 )
 
 # START
-# Launch the inotifywait watcher in background and write its pid file
-start() (
+# Start the service
+start() {
+    if [ ! -f "$service_file" ]; then
+        log "ERROR: smbwatch is not installed, run --install first -abort"
+        exit 1
+    fi
+    if systemctl is-active --quiet "$service_name"; then
+        log "INFO: smbwatch is already running"
+        return 0
+    fi
+    systemctl start "$service_name" || { log "ERROR: $service_name failed to start -abort"; exit 1; }
+    log "INFO: $service_name started"
+}
+
+# DAEMON
+# Run by the service: launch inotifywait in background and write its pid file
+run_daemon() (
     lock_watch_config start
     load_smbstack_env "$smbstack_env" "$env_keys" || true
 
@@ -609,7 +632,7 @@ start() (
             inotifywait -m -e create -e close_write -e moved_to --no-newline --format '%e|%w%f%0' "$root_path" 202>&- 2>>"$log_file" &
         fi
         wait
-    } | while IFS='|' read -r -d '' event_name new_file; do
+    } 202>&- | while IFS='|' read -r -d '' event_name new_file; do
         # a folder moved into the root counts too; below the root it does not
         if [[ "${new_file%/*}" == "$root_path" ]]; then
             handle_root_entry "$new_file"
@@ -640,28 +663,17 @@ start() (
 )
 
 # STOP
-# Kill the watcher process group and remove its pid file
+# Stop the service; it stays off until --start or the next boot
 stop() {
-    log "INFO: Stopping smbwatch..."
-    if [ -f "$pid_file" ]; then
-        local watch_pid process_group
-        watch_pid=$(cat "$pid_file")
-        if is_smbwatch_running "$watch_pid"; then
-            process_group=$(ps -o pgid= -p "$watch_pid" 2>/dev/null | tr -d ' ')
-            if [ -n "$process_group" ]; then
-                kill -- "-$process_group" 2>/dev/null
-            else
-                kill "$watch_pid" 2>/dev/null
-            fi
-            log "INFO: stopped (PID $watch_pid)"
-        else
-            log "WARNING: stale PID file removed -alert"
-        fi
-        rm -f "$pid_file" "$state_file"
-    else
+    if ! systemctl is-active --quiet "$service_name"; then
+        # also cancels a pending automatic restart
+        systemctl stop "$service_name" 2>/dev/null || true
         log "INFO: SMBwatch is not running"
+        return 0
     fi
-
+    systemctl stop "$service_name" || { log "ERROR: cannot stop $service_name -abort"; exit 1; }
+    rm -f -- "$state_file"
+    log "INFO: $service_name stopped"
 }
 
 # STATUS
@@ -692,7 +704,7 @@ echo "$(date '+%Y-%m-%d %H:%M:%S') INFO: smbwatch start..."
 case "${1:-}" in
     --install)   install_module ;;
     --uninstall)
-        echo "This removes the SMBwatch cron entry and WATCH keys from smbstack.env."
+        echo "This removes the SMBwatch service and WATCH keys from smbstack.env."
         echo "Caution: Do not modify smbstack.env until SMBwatch removal finishes."
         confirm=""
         if ! read -r -p "Confirm SMBwatch removal? [y/N]: " confirm && [[ -z "$confirm" ]]; then
@@ -706,7 +718,13 @@ case "${1:-}" in
         fi
         uninstall_module
         ;;
-    --start)     start || exit "$?" ;;
+    --start)     start ;;
+    --daemon)    run_daemon || exit "$?" ;;
+    --unit)
+        # called by smbsetup.sh --update to refresh the unit
+        { write_service && systemctl enable "$service_name"; } \
+            || { log "ERROR: cannot update $service_name -abort"; exit 1; }
+        ;;
     --stop)      stop ;;
     --status)    status ;;
     *)         log "ERROR: invalid option -abort"; echo "Usage: $(basename "$0") {--install|--uninstall|--start|--stop|--status}"; exit 1 ;;

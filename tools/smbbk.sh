@@ -11,6 +11,7 @@
 # sudo bash smbbk.sh              Create a backup now
 # sudo bash smbbk.sh --install    Register the @monthly cron entry
 # sudo bash smbbk.sh --uninstall  Remove the cron entry (keeps archives)
+# sudo bash smbbk.sh --restore    Restore a backup chosen from the list
 #
 # LOG: /var/log/smbstack.log
 #
@@ -56,7 +57,7 @@ if ! flock -n 200; then
 fi
 
 # dependencies
-for dep_pkg in zip coreutils findutils util-linux cron diffutils grep; do
+for dep_pkg in zip unzip iproute2 coreutils findutils util-linux cron diffutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" != *"ok installed"* ]]; then
         log "ERROR: dependency '$dep_pkg' is not installed -abort"
         exit 1
@@ -67,8 +68,12 @@ done
 # VARIABLES
 # ------------------------------------------------------------------------------
 
+# validation - integer only; use directly with =~
+UH_UINT='^(0|[1-9][0-9]*)$'
+
 smbstack_env="/etc/smbstack/smbstack.env"
 installed_path="/etc/smbstack/tools/$(basename "$0")"
+restore_tmp=""
 
 # temp file for user/group snapshot -- always cleaned up on exit
 tmp_users_file=$(mktemp)
@@ -148,6 +153,335 @@ deregister_cron() {
     log "INFO: smbbk backup cron removed, archives kept"
 }
 
+# Keep only the last 3 backups. --restore calls it at the end, so a failed
+# restore never loses the chosen backup.
+prune_backups() {
+    if [[ "$(readlink -m -- "$backup_dir")" != "$backup_dir" ]]; then
+        log "ERROR: BACKUP_DIR must be $backup_dir -abort"
+        exit 1
+    fi
+    backup_pattern=".*/smbbk_[0-9]{8}_[0-9]{6}[.]zip"
+    retention_ok=1
+    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
+        \( ! -type f -o ! -regex "$backup_pattern" \) -exec rm -rf -- {} + || retention_ok=0
+    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
+        -type f -regex "$backup_pattern" -print0 |
+        sort -z | head -z -n -3 | xargs -0 -r rm -f -- || retention_ok=0
+    (( retention_ok )) || log "WARNING: backup retention incomplete -alert"
+}
+
+do_backup() {
+    if ! install -d -m 700 -o root -g root "$backup_dir"; then
+        log "ERROR: cannot create BACKUP_DIR from $(basename "$smbstack_env") -abort"
+        exit 1
+    fi
+
+    # user/group snapshot -- essential config, not covered by any file backup.
+    # getent failures are tolerated so a missing user/group doesn't abort the
+    # whole backup under set -e.
+    for user_entry in smbguest "${LOCAL_USER:-}"; do
+        [ -n "$user_entry" ] || continue
+        getent passwd "$user_entry" || true
+    done > "$tmp_users_file"
+
+    for group_entry in sambashare adm; do
+        getent group "$group_entry" || true
+    done >> "$tmp_users_file"
+
+    # Project files and relevant system configuration are listed explicitly
+    # so the project state can be restored.
+    backup_list=()
+    for backup_item in \
+        /var/www/smbstack \
+        /etc/smbstack \
+        /etc/samba/smb.conf \
+        /var/lib/samba/private \
+        /etc/apache2/sites-available/smbweb.conf \
+        /etc/apache2/ports.conf \
+        /etc/rsyslog.d/fullaudit.conf \
+        /etc/rsyslog.conf \
+        /etc/logrotate.d/samba \
+        /etc/logrotate.d/smbwatch \
+        /etc/logrotate.d/smbstack \
+        /etc/logrotate.d/rsyslog \
+        /lib/systemd/system/smbd.service \
+        /etc/systemd/system/smbwatch.service \
+        /etc/cron.d/smbstack \
+        "$tmp_users_file"
+    do
+        if [ -e "$backup_item" ]; then
+            backup_list+=("$backup_item")
+        else
+            log "INFO: $(basename "$backup_item") not present"
+        fi
+    done
+
+    if (( ${#backup_list[@]} == 0 )); then
+        log "ERROR: cannot find SMBStack installation paths -abort"
+        exit 1
+    fi
+
+    # Build under a .part name so zip always starts from nothing, and so a failed
+    # run can only ever delete its own work. The archive takes its final name once
+    # zip has succeeded, which also keeps the retention glob from seeing a partial.
+    while [[ -e "$backup_zip" || -L "$backup_zip" \
+          || -e "${backup_zip}.part" || -L "${backup_zip}.part" ]]; do
+        sleep 1
+        backup_zip="${backup_dir}/smbbk_$(date +%Y%m%d_%H%M%S).zip"
+    done
+    backup_part="${backup_zip}.part"
+    trap 'rm -f -- "$backup_part"; log "ERROR: backup interrupted -abort"; exit 130' INT
+    if (
+        umask 077
+        if [[ -t 2 ]] && zip_output=$(mktemp); then
+            printf 'Compressing' >&2
+            # fd 200 is closed here so the orphan sleep cannot keep the lock after the script exits
+            while sleep 1; do printf '.' >&2; done 200>&- &
+            progress_pid=$!
+            trap '
+                kill "$progress_pid" 2>/dev/null || true
+                wait "$progress_pid" 2>/dev/null || true
+                printf "\n" >&2
+                cat -- "$zip_output" >&2
+                rm -f -- "$zip_output"
+            ' EXIT
+            zip -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
+        else
+            zip -r -q -y "$backup_part" "${backup_list[@]}"
+        fi
+    ); then
+        trap - INT
+        chmod 600 "$backup_part"
+        if ! mv -fT -- "$backup_part" "$backup_zip"; then
+            rm -f "$backup_part"
+            log "ERROR: cannot rename to $(basename "$backup_zip") -abort"
+            exit 1
+        fi
+        log "INFO: backup written to $(basename "$backup_zip")"
+    else
+        zip_status=$?
+        trap - INT
+        rm -f "$backup_part"
+        log "ERROR: zip failed ($zip_status): $(basename "$backup_zip") -abort"
+        exit 1
+    fi
+}
+
+# Restore one backup chosen from the list. A new backup is made first.
+do_restore() {
+    local copies=() entries=() copy_name stamp choice confirm entry i stage
+    local allowed restore_item restore_check watch_active=0
+
+    if [[ ! -t 0 ]]; then
+        log "ERROR: restore needs an interactive terminal -abort"
+        exit 1
+    fi
+    if [ ! -f /etc/smbstack/tools/smbwatch.sh ]; then
+        log "ERROR: smbstack is not installed; run smbsetup.sh -abort"
+        exit 1
+    fi
+    # The installer lock: an update in progress also pauses the cron
+    (umask 077; : >> /var/lock/smbsetup.lock)
+    exec 204>>/var/lock/smbsetup.lock
+    if ! flock -n 204; then
+        log "ERROR: smbsetup.sh is running; try again later -abort"
+        exit 1
+    fi
+    mapfile -t copies < <(find "$backup_dir" -mindepth 1 -maxdepth 1 -type f -regextype posix-extended \
+        -regex '.*/smbbk_[0-9]{8}_[0-9]{6}[.]zip' 2>/dev/null | sort -r)
+    if (( ${#copies[@]} == 0 )); then
+        log "ERROR: no backups found in $backup_dir -abort"
+        exit 1
+    fi
+
+    echo ""
+    echo "==== SMBStack Restore ===="
+    for i in "${!copies[@]}"; do
+        copy_name="$(basename "${copies[$i]}")"
+        echo "$((i + 1))) ${copy_name:6:4}-${copy_name:10:2}-${copy_name:12:2} ${copy_name:15:2}:${copy_name:17:2}:${copy_name:19:2}"
+    done
+    while true; do
+        read -r -p "Select backup [Enter cancels]: " choice || {
+            log "ERROR: cannot read backup selection -abort"
+            exit 1
+        }
+        if [ -z "$choice" ]; then
+            log "INFO: restore cancelled"
+            return 0
+        fi
+        if [[ "$choice" =~ $UH_UINT ]] && (( ${#choice} <= 3 )) && (( choice >= 1 && choice <= ${#copies[@]} )); then
+            break
+        fi
+        log "INFO: invalid backup selection -retry"
+    done
+    copy_name="$(basename "${copies[choice - 1]}")"
+    stamp="${copy_name:6:4}-${copy_name:10:2}-${copy_name:12:2} ${copy_name:15:2}:${copy_name:17:2}:${copy_name:19:2}"
+
+    # Work on a copy: the new backup can remove the oldest one by retention
+    restore_tmp="$(mktemp -d /var/tmp/smbbk-restore.XXXXXX)" || {
+        log "ERROR: cannot create the restore folder -abort"
+        exit 1
+    }
+    trap 'rm -rf -- "$restore_tmp"; rm -f -- "$tmp_users_file"' EXIT
+    stage="${restore_tmp}/stage"
+    if ! cp -- "${copies[choice - 1]}" "${restore_tmp}/copy.zip"; then
+        log "ERROR: cannot copy $copy_name -abort"
+        exit 1
+    fi
+    if ! unzip -tq "${restore_tmp}/copy.zip" >/dev/null 2>&1; then
+        log "ERROR: backup $copy_name is damaged -abort"
+        exit 1
+    fi
+    # Entries a backup may hold; anything else stops the restore
+    allowed='^(var/www/smbstack/.*|etc/smbstack/.*|etc/samba/smb\.conf|var/lib/samba/private/.*|etc/apache2/(sites-available/smbweb|ports)\.conf|etc/rsyslog\.d/fullaudit\.conf|etc/rsyslog\.conf|etc/logrotate\.d/(samba|smbwatch|smbstack|rsyslog)|(usr/)?lib/systemd/system/smbd\.service|etc/systemd/system/smbwatch\.service|etc/cron\.d/smbstack|tmp/tmp\.[A-Za-z0-9]+)$'
+    mapfile -t entries < <(unzip -Z1 "${restore_tmp}/copy.zip")
+    for entry in "${entries[@]}"; do
+        if [[ "$entry" =~ (^|/)\.\.(/|$) ]] || ! [[ "$entry" =~ $allowed ]]; then
+            log "ERROR: [1/2] unexpected entry in backup: $entry"
+            log "ERROR: [2/2] the restore was not started -abort"
+            exit 1
+        fi
+    done
+    if ! (umask 022; unzip -X -K -q "${restore_tmp}/copy.zip" -d "$stage") \
+       || [ ! -f "${stage}${smbstack_env}" ]; then
+        log "ERROR: cannot extract $copy_name -abort"
+        exit 1
+    fi
+    # With another BACKUP_DIR the next backups and updates would abort
+    if ! (
+        unset BACKUP_DIR
+        load_smbstack_env "${stage}${smbstack_env}" 'BACKUP_DIR'
+        [ "${BACKUP_DIR:-}" = "$backup_dir" ]
+    ) >/dev/null 2>&1; then
+        log "ERROR: [1/2] invalid smbstack.env in the backup"
+        log "ERROR: [2/2] the restore was not started -abort"
+        exit 1
+    fi
+    # The backup must match this server: user, shared folder and LAN address
+    for restore_check in user folder address samba; do
+        if ! (
+            load_smbstack_env "${stage}${smbstack_env}" 'LOCAL_USER SHARED_PATH SMB_IFACE SERVER_IP'
+            case "$restore_check" in
+                user) id -- "$LOCAL_USER" && id smbguest ;;
+                folder) [[ -n "$SHARED_PATH" && -d "$SHARED_PATH" ]] ;;
+                address) ip -4 -o addr show dev "$SMB_IFACE" | grep -qF " ${SERVER_IP}/" ;;
+                samba) testparm -s "${stage}/etc/samba/smb.conf" ;;
+            esac
+        ) >/dev/null 2>&1; then
+            case "$restore_check" in
+                user) log "ERROR: [1/2] the user of the backup does not exist here" ;;
+                folder) log "ERROR: [1/2] the shared folder of the backup is not here" ;;
+                address) log "ERROR: [1/2] the backup uses another LAN IP or interface" ;;
+                samba) log "ERROR: [1/2] invalid smb.conf in the backup" ;;
+            esac
+            log "ERROR: [2/2] the restore was not started -abort"
+            exit 1
+        fi
+    done
+    # Not restored: Samba accounts and the size cache
+    # find does not follow links: a linked folder in the backup is never emptied
+    find "$stage" \( -path "${stage}/var/www/smbstack/.size_cache" \
+        -o -path "${stage}/var/www/smbstack/.size_cache/*" \) -delete
+    find "$stage" -path "${stage}${installed_path}" -delete
+
+    echo ""
+    echo "This replaces smb.conf, the SMBStack configuration and code and its web"
+    echo "panel with the backup of $stamp."
+    echo "Shared folders added to smb.conf after that date are lost."
+    echo "smbwatch and its folder list return to that date."
+    echo "Shared files and Samba passwords are not changed."
+    echo "Samba restarts: open files are disconnected for a few seconds."
+    echo "A new backup is made first."
+    read -r -p "Type RESTORE to continue: " confirm || {
+        log "ERROR: cannot read confirmation -abort"
+        exit 1
+    }
+    if [ "$confirm" != "RESTORE" ]; then
+        log "INFO: restore cancelled"
+        return 0
+    fi
+
+    do_backup
+
+    # Stopped before the lock: older versions of smbwatch.sh kept it while running
+    if [ -e /etc/systemd/system/smbwatch.service ]; then
+        if systemctl is-active --quiet smbwatch.service; then watch_active=1; fi
+        if ! systemctl stop smbwatch.service || systemctl is-active --quiet smbwatch.service; then
+            log "ERROR: cannot stop smbwatch.service -abort"
+            exit 1
+        fi
+    fi
+    # The same lock that smbwatch.sh and smbsetup.sh use
+    (umask 077; : >> /var/lock/smbstack-smbwatch-config.lock)
+    exec 202>>/var/lock/smbstack-smbwatch-config.lock
+    if ! flock -w 10 202; then
+        (( ! watch_active )) || systemctl start --no-block smbwatch.service || true
+        log "ERROR: smbwatch is being configured; try again later -abort"
+        exit 1
+    fi
+
+    # Checked here: smbreport may have created it during the confirmation
+    [ ! -e /var/www/smbstack/web/smbreport.json ] \
+        || find "$stage" -path "${stage}/var/www/smbstack/web/smbreport.json" -delete
+
+    # Not restored, shared with other software: ports.conf, rsyslog.conf,
+    # smbd.service and the samba and rsyslog rotation
+    for restore_item in \
+        /etc/smbstack \
+        /var/www/smbstack \
+        /etc/samba/smb.conf \
+        /etc/apache2/sites-available/smbweb.conf \
+        /etc/rsyslog.d/fullaudit.conf \
+        /etc/logrotate.d/smbwatch \
+        /etc/logrotate.d/smbstack \
+        /etc/cron.d/smbstack \
+        /etc/systemd/system/smbwatch.service
+    do
+        [ -e "${stage}${restore_item}" ] || continue
+        if ! cp -a --remove-destination -T -- "${stage}${restore_item}" "$restore_item"; then
+            log "ERROR: [1/2] cannot restore $(basename "$restore_item")"
+            log "ERROR: [2/2] restore incomplete; run --restore again -abort"
+            exit 1
+        fi
+    done
+
+    # A failed update leaves apache2 stopped
+    if [ -e /etc/cron.d/smbstack.update-disabled ] && systemctl is-enabled --quiet apache2; then
+        systemctl start apache2 || log "WARNING: cannot start apache2 -alert"
+    fi
+    # A failed update leaves the project cron paused; the restored one replaces it
+    if [ -e "${stage}/etc/cron.d/smbstack" ]; then
+        rm -f -- /etc/cron.d/smbstack.update-disabled || log "WARNING: cannot clear paused cron -alert"
+    fi
+    systemctl daemon-reload || log "WARNING: cannot reload systemd units -alert"
+    exec 202>&-
+    systemctl restart smbd.service || true
+    sleep 3
+    if ! systemctl is-active --quiet smbd.service; then
+        log "ERROR: [1/2] smbd does not start with this backup"
+        log "ERROR: [2/2] run --restore and pick the newest one -abort"
+        exit 1
+    fi
+    # smbwatch is optional: its failure does not stop the project
+    if [ -e /etc/systemd/system/smbwatch.service ]; then
+        if grep -q '^WATCH_LIMIT_GB=' "$smbstack_env"; then
+            systemctl enable smbwatch.service 2>/dev/null || true
+            systemctl restart smbwatch.service || true
+            sleep 3
+            systemctl is-active --quiet smbwatch.service \
+                || log "WARNING: smbwatch does not start; check smbwatch.log -alert"
+        else
+            log "WARNING: backup without smbwatch; run its --install -alert"
+        fi
+    fi
+    systemctl restart rsyslog || log "WARNING: cannot restart rsyslog -alert"
+    if systemctl is-active --quiet apache2; then
+        systemctl reload apache2 || log "WARNING: cannot reload apache2 -alert"
+    fi
+    prune_backups
+    log "INFO: restored the backup of $stamp"
+}
+
 # ------------------------------------------------------------------------------
 # ENV
 # ------------------------------------------------------------------------------
@@ -155,6 +489,8 @@ deregister_cron() {
 # PERMS
 # Owner and mode of every .env this script reads
 env_specs=("$smbstack_env root:www-data 640")
+# --restore must work when this file is missing or damaged
+if [ "${1:-}" = "--restore" ]; then env_specs=(); fi
 for env_spec in "${env_specs[@]}"; do
     read -r env_path env_owner_want env_perms_want <<< "$env_spec"
     if [ ! -f "$env_path" ]; then
@@ -184,11 +520,19 @@ if ! source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/smbstackenv.sh" 2>/
 fi
 env_keys='LOCAL_USER BACKUP_DIR'
 # LOAD
-load_smbstack_env "$smbstack_env" "$env_keys" || { log "ERROR: cannot load smbstack.env -abort"; exit 1; }
+if [ "${1:-}" = "--restore" ]; then
+    BACKUP_DIR="/etc/bak/smbstack"
+    # Empty when the file cannot be read; only recorded in the new backup
+    LOCAL_USER="$(exec 2>/dev/null; log() { :; }
+        load_smbstack_env "$smbstack_env" 'LOCAL_USER' && printf '%s' "${LOCAL_USER:-}")" || LOCAL_USER=""
+else
+    load_smbstack_env "$smbstack_env" "$env_keys" || { log "ERROR: cannot load smbstack.env -abort"; exit 1; }
+fi
 
 # KEY CHECK
 key_errors=()
 for env_key in LOCAL_USER; do
+    if [ "${1:-}" = "--restore" ]; then break; fi
     if ! grep -q "^${env_key}=" "$smbstack_env"; then
         key_errors+=("$env_key missing line")
     elif [[ -z "${!env_key:-}" ]]; then
@@ -226,12 +570,18 @@ case "${1:-}" in
         log "INFO: smbbk done"
         exit 0
         ;;
+    --restore)
+        log "INFO: smbbk start..."
+        do_restore
+        log "INFO: smbbk done"
+        exit 0
+        ;;
     "")
         log "INFO: smbbk start..."
         ;;
     *)
         log "ERROR: invalid option -abort"
-        echo "Usage: $(basename "$0") [--install|--uninstall]"
+        echo "Usage: $(basename "$0") [--install|--uninstall|--restore]"
         echo "Without arguments: create a backup"
         exit 1
         ;;
@@ -241,108 +591,8 @@ esac
 # BACKUP
 # ------------------------------------------------------------------------------
 
-if ! install -d -m 700 -o root -g root "$backup_dir"; then
-    log "ERROR: cannot create BACKUP_DIR from $(basename "$smbstack_env") -abort"
-    exit 1
-fi
-
-# user/group snapshot -- essential config, not covered by any file backup.
-# getent failures are tolerated so a missing user/group doesn't abort the
-# whole backup under set -e.
-for user_entry in smbguest "${LOCAL_USER:-}"; do
-    [ -n "$user_entry" ] || continue
-    getent passwd "$user_entry" || true
-done > "$tmp_users_file"
-
-for group_entry in sambashare adm; do
-    getent group "$group_entry" || true
-done >> "$tmp_users_file"
-
-# Project files and relevant system configuration are listed explicitly
-# so the project state can be restored.
-backup_list=()
-for backup_item in \
-    /var/www/smbstack \
-    /etc/smbstack \
-    /etc/samba/smb.conf \
-    /var/lib/samba/private \
-    /etc/apache2/sites-available/smbweb.conf \
-    /etc/apache2/ports.conf \
-    /etc/rsyslog.d/fullaudit.conf \
-    /etc/rsyslog.conf \
-    /etc/logrotate.d/samba \
-    /etc/logrotate.d/smbwatch \
-    /etc/logrotate.d/smbstack \
-    /etc/logrotate.d/rsyslog \
-    /lib/systemd/system/smbd.service \
-    /etc/cron.d/smbstack \
-    "$tmp_users_file"
-do
-    if [ -e "$backup_item" ]; then
-        backup_list+=("$backup_item")
-    else
-        log "INFO: $(basename "$backup_item") not present"
-    fi
-done
-
-if (( ${#backup_list[@]} == 0 )); then
-    log "ERROR: cannot find SMBStack installation paths -abort"
-    exit 1
-fi
-
-# Build under a .part name so zip always starts from nothing, and so a failed
-# run can only ever delete its own work. The archive takes its final name once
-# zip has succeeded, which also keeps the retention glob from seeing a partial.
-backup_part="${backup_zip}.part"
-trap 'rm -f -- "$backup_part"; log "ERROR: backup interrupted -abort"; exit 130' INT
-if (
-    umask 077
-    if [[ -t 2 ]] && zip_output=$(mktemp); then
-        printf 'Compressing' >&2
-        # fd 200 is closed here so the orphan sleep cannot keep the lock after the script exits
-        while sleep 1; do printf '.' >&2; done 200>&- &
-        progress_pid=$!
-        trap '
-            kill "$progress_pid" 2>/dev/null || true
-            wait "$progress_pid" 2>/dev/null || true
-            printf "\n" >&2
-            cat -- "$zip_output" >&2
-            rm -f -- "$zip_output"
-        ' EXIT
-        zip -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
-    else
-        zip -r -q -y "$backup_part" "${backup_list[@]}"
-    fi
-); then
-    trap - INT
-    chmod 600 "$backup_part"
-    if ! mv -fT -- "$backup_part" "$backup_zip"; then
-        rm -f "$backup_part"
-        log "ERROR: cannot rename to $(basename "$backup_zip") -abort"
-        exit 1
-    fi
-    log "INFO: backup written to $(basename "$backup_zip")"
-
-    if [[ "$(readlink -m -- "$backup_dir")" != "$backup_dir" ]]; then
-        log "ERROR: BACKUP_DIR must be $backup_dir -abort"
-        exit 1
-    fi
-    # keep only the last 3
-    backup_pattern=".*/smbbk_[0-9]{8}_[0-9]{6}[.]zip"
-    retention_ok=1
-    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-        \( ! -type f -o ! -regex "$backup_pattern" \) -exec rm -rf -- {} + || retention_ok=0
-    find "$backup_dir" -mindepth 1 -maxdepth 1 -regextype posix-extended \
-        -type f -regex "$backup_pattern" -print0 |
-        sort -z | head -z -n -3 | xargs -0 -r rm -f -- || retention_ok=0
-    (( retention_ok )) || log "WARNING: backup retention incomplete -alert"
-else
-    zip_status=$?
-    trap - INT
-    rm -f "$backup_part"
-    log "ERROR: zip failed ($zip_status): $(basename "$backup_zip") -abort"
-    exit 1
-fi
+do_backup
+prune_backups
 
 # ------------------------------------------------------------------------------
 # END
