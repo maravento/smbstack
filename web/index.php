@@ -29,6 +29,7 @@ if (!in_array($tab, $allowed_tabs)) $tab = 'shared';
     <link rel="manifest" href="/manifest.json">
     <link rel="apple-touch-icon" href="/icon.svg">
     <meta name="theme-color" content="#2c3e50">
+    <script src="/i18n.js"></script>
     <style>
         :root {
             /* Typography scale */
@@ -209,21 +210,21 @@ if (!in_array($tab, $allowed_tabs)) $tab = 'shared';
         <a class="header-brand" href="https://github.com/maravento/smbstack" target="_blank" rel="noopener noreferrer">
             <span>🗂️</span> SMBstack
         </a>
-        <div class="header-title">Shared Folder &amp; Audit</div>
+        <div class="header-title" data-i18n="headerTitle">Shared Folder &amp; Audit</div>
         <div class="header-right">
-            <button class="btn-theme" id="btnTheme" onclick="toggleTheme()" title="Toggle dark/light mode">🌙</button>
+            <button class="btn-theme" id="btnTheme" onclick="toggleTheme()" title="Toggle dark/light mode" data-i18n-title="toggleTheme">🌙</button>
             <div class="header-date" id="clock"></div>
         </div>
     </div>
     <div class="tabs">
         <a class="tab <?= $tab === 'shared' ? 'active' : '' ?>" href="?tab=shared" <?= $tab === 'shared' ? 'aria-current="page"' : '' ?>>
-            <span class="tab-icon">📁</span> Shared
+            <span class="tab-icon">📁</span> <span data-i18n="tabShared">Shared</span>
         </a>
         <a class="tab <?= $tab === 'audit' ? 'active' : '' ?>" href="?tab=audit" <?= $tab === 'audit' ? 'aria-current="page"' : '' ?>>
-            <span class="tab-icon">📊</span> Audit
+            <span class="tab-icon">📊</span> <span data-i18n="tabAudit">Audit</span>
         </a>
         <a class="tab <?= $tab === 'report' ? 'active' : '' ?>" href="?tab=report" <?= $tab === 'report' ? 'aria-current="page"' : '' ?>>
-            <span class="tab-icon">💾</span> Report
+            <span class="tab-icon">💾</span> <span data-i18n="tabReport">Report</span>
         </a>
     </div>
 </div>

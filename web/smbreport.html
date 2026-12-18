@@ -7,7 +7,8 @@ FILE: web/smbreport.html
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SMBstack — Disk Report</title>
+    <title data-i18n="titleReport">SMBstack — Disk Report</title>
+    <script src="/i18n.js"></script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>💾</text></svg>" type="image/svg+xml">
     <style>
         :root {
@@ -203,38 +204,38 @@ FILE: web/smbreport.html
 <body>
     <div class="container">
         <div class="header">
-            <h1>💾 SMBstack &mdash; Disk Report</h1>
+            <h1>💾 <span data-i18n="titleReport">SMBstack &mdash; Disk Report</span></h1>
         </div>
 
         <div class="summary" id="summary">
-            <div class="summary-item"><span class="loading">Loading report...</span></div>
+            <div class="summary-item"><span class="loading" data-i18n="loadingReport">Loading report...</span></div>
         </div>
 
-        <div class="section-title">Top extensions by size</div>
+        <div class="section-title" data-i18n="topExtensions">Top extensions by size</div>
         <div class="table-container">
             <table id="extTable">
                 <thead>
-                    <tr><th>Extension</th><th class="bar-cell"></th><th>Files</th><th>Avg. size</th><th>Total size</th><th>Share</th></tr>
+                    <tr><th data-i18n="extension">Extension</th><th class="bar-cell"></th><th data-i18n="filesHeading">Files</th><th data-i18n="avgSize">Avg. size</th><th data-i18n="totalSize">Total size</th><th data-i18n="percent">Share</th></tr>
                 </thead>
                 <tbody id="reportExt"></tbody>
             </table>
         </div>
 
-        <div class="section-title">Top folders by size</div>
+        <div class="section-title" data-i18n="topFolders">Top folders by size</div>
         <div class="table-container">
             <table>
                 <thead>
-                    <tr><th>Folder</th><th>Files</th><th>Size</th></tr>
+                    <tr><th data-i18n="folder">Folder</th><th data-i18n="filesHeading">Files</th><th data-i18n="size">Size</th></tr>
                 </thead>
                 <tbody id="reportDir"></tbody>
             </table>
         </div>
 
-        <div class="section-title">Largest files</div>
+        <div class="section-title" data-i18n="largestFiles">Largest files</div>
         <div class="table-container">
             <table>
                 <thead>
-                    <tr><th>File</th><th>Size</th></tr>
+                    <tr><th data-i18n="file">File</th><th data-i18n="size">Size</th></tr>
                 </thead>
                 <tbody id="reportFiles"></tbody>
             </table>
@@ -287,17 +288,17 @@ FILE: web/smbreport.html
 
                 if (!result.data) {
                     summary.innerHTML = '<div class="summary-item"><span class="no-data">' +
-                        esc(result.message || 'No report yet.') + '</span></div>';
+                        esc(t('noReport')) + '</span></div>';
                     return;
                 }
 
                 const report = result.data;
 
                 summary.innerHTML =
-                    '<div class="summary-item"><strong>Folder</strong><span>' + esc(report.folder) + '</span></div>' +
-                    '<div class="summary-item"><strong>Files</strong><span>' + report.total_files + '</span></div>' +
-                    '<div class="summary-item"><strong>Total size</strong><span>' + humanSize(report.total_bytes) + '</span></div>' +
-                    '<div class="summary-item"><strong>Generated</strong><span>' + esc(report.generated) + '</span></div>';
+                    '<div class="summary-item"><strong>' + t('folder') + '</strong><span>' + esc(report.folder) + '</span></div>' +
+                    '<div class="summary-item"><strong>' + t('filesHeading') + '</strong><span>' + report.total_files + '</span></div>' +
+                    '<div class="summary-item"><strong>' + t('totalSize') + '</strong><span>' + humanSize(report.total_bytes) + '</span></div>' +
+                    '<div class="summary-item"><strong>' + t('generated') + '</strong><span>' + esc(report.generated) + '</span></div>';
 
                 document.getElementById('reportExt').innerHTML = report.extensions.map(function (row) {
                     const share = report.total_bytes > 0 ? (row.bytes * 100 / report.total_bytes) : 0;
@@ -318,7 +319,7 @@ FILE: web/smbreport.html
                 }).join('');
 
             } catch (error) {
-                summary.innerHTML = '<div class="summary-item"><span class="no-data">Error loading report.</span></div>';
+                summary.innerHTML = '<div class="summary-item"><span class="no-data">' + t('reportError') + '</span></div>';
             }
         }
 

@@ -7,7 +7,8 @@ FILE: web/smbaudit.html
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SMBstack — Audit Viewer</title>
+    <title data-i18n="titleAudit">SMBstack — Audit Viewer</title>
+    <script src="/i18n.js"></script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📊</text></svg>" type="image/svg+xml">
     <style>
         :root {
@@ -460,9 +461,9 @@ FILE: web/smbaudit.html
     <div class="container">
         <div class="header">
             <div class="header-left">
-                <h1>📊 SMBstack &mdash; Audit Viewer</h1>
+                <h1>📊 <span data-i18n="auditHeading">SMBstack &mdash; Audit Viewer</span></h1>
             </div>
-            <div class="header-center">
+            <div class="header-center" data-i18n="auditSubtitle">
                 Real-time Audit Log Monitoring
             </div>
             <div class="header-right">
@@ -471,17 +472,17 @@ FILE: web/smbaudit.html
         </div>
 
         <div class="records-counter hidden" id="recordsCounter">
-            📊 Total Records: <span id="recordsCount">0</span>
+            📊 <span data-i18n="totalRecords">Total Records:</span> <span id="recordsCount">0</span>
         </div>
 
         <div class="filters hidden" id="filtersSection">
         <div class="filters-row">
-            <input type="text" class="form-input" id="searchText" placeholder="🔍 Search..." oninput="applyFilters()" style="min-width: 200px;">
-            <button class="btn btn-secondary" onclick="toggleAdvancedFilters()" id="advancedFilterBtn">⚙️ Hide Advanced Filters</button>
-            <button class="btn" onclick="clearFilters()">Clear All Filters</button>
-            <button class="btn btn-success" onclick="loadLogs()">🔄 Reload</button>
-            <button class="btn btn-warning" onclick="exportPDF()">📊 Export PDF</button>
-            <button class="btn btn-success" onclick="toggleAutoRefresh()" id="autoRefreshBtn">🔄 Auto Refresh</button>
+            <input type="text" class="form-input" id="searchText" placeholder="🔍 Search..." data-i18n-placeholder="search" oninput="applyFilters()" style="min-width: 200px;">
+            <button class="btn btn-secondary" onclick="toggleAdvancedFilters()" id="advancedFilterBtn" data-i18n="hideAdvanced">⚙️ Hide Advanced Filters</button>
+            <button class="btn" onclick="clearFilters()" data-i18n="clearFilters">Clear All Filters</button>
+            <button class="btn btn-success" onclick="loadLogs()">🔄 <span data-i18n="reload">Reload</span></button>
+            <button class="btn btn-warning" onclick="exportPDF()">📊 <span data-i18n="exportPdf">Export PDF</span></button>
+            <button class="btn btn-success" onclick="toggleAutoRefresh()" id="autoRefreshBtn" data-i18n="autoRefresh">🔄 Auto Refresh</button>
             <span class="countdown-timer" id="countdownTimer" style="display: none;">--</span>
             <select class="form-select" id="refreshInterval" onchange="updateRefreshInterval()" style="width: auto;">
                 <option value="60000">1</option>
@@ -489,7 +490,7 @@ FILE: web/smbaudit.html
                 <option value="600000">10</option>
                 <option value="900000">15</option>
                 <option value="1800000">30</option>
-                <option value="0">Off</option>
+                <option value="0" data-i18n="off">Off</option>
             </select>
             <span style="margin-left: var(--sp-1); color: #475569; font-size: var(--fs-base);">min</span>
         </div>
@@ -497,21 +498,21 @@ FILE: web/smbaudit.html
             <div id="advancedFilters" style="margin-top: var(--sp-4);">
                 <div class="filters-grid">
                     <div class="form-group">
-                        <label class="form-label">📅 Date From</label>
+                        <label class="form-label" data-i18n="dateFrom">📅 Date From</label>
                         <input type="date" class="form-input" id="dateFrom" onchange="applyFilters()">
                     </div>
                     <div class="form-group">
-                        <label class="form-label">📅 Date To</label>
+                        <label class="form-label" data-i18n="dateTo">📅 Date To</label>
                         <input type="date" class="form-input" id="dateTo" onchange="applyFilters()">
                     </div>
                     <div class="form-group">
-                        <label class="form-label">🌐 IP Address</label>
-                        <input type="text" class="form-input" id="ipFilter" placeholder="Filter by IP" oninput="applyFilters()">
+                        <label class="form-label" data-i18n="ipAddress">🌐 IP Address</label>
+                        <input type="text" class="form-input" id="ipFilter" placeholder="Filter by IP" data-i18n-placeholder="filterByIp" oninput="applyFilters()">
                     </div>
                     <div class="form-group">
-                        <label class="form-label">⚡ Action</label>
+                        <label class="form-label" data-i18n="action">⚡ Action</label>
                         <select class="form-select" id="actionFilter" onchange="applyFilters()">
-                            <option value="">All actions</option>
+                            <option value="" data-i18n="allActions">All actions</option>
                             <option value="mkdirat">Mkdirat</option>
                             <option value="renameat">Renameat</option>
                             <option value="unlinkat">Unlinkat</option>
@@ -526,25 +527,23 @@ FILE: web/smbaudit.html
             <table>
                 <thead>
                     <tr>
-                        <th>Timestamp</th>
+                        <th data-i18n="thTimestamp">Timestamp</th>
                         <th>IP</th>
-                        <th>Share</th>
-                        <th>Action</th>
-                        <th>File</th>
+                        <th data-i18n="thShare">Share</th>
+                        <th data-i18n="thAction">Action</th>
+                        <th data-i18n="thFile">File</th>
                     </tr>
                 </thead>
                 <tbody id="logsTable">
                     <tr>
-                        <td colspan="5" class="loading">Loading records...</td>
+                        <td colspan="5" class="loading" data-i18n="loadingRecords">Loading records...</td>
                     </tr>
                 </tbody>
             </table>
         </div>
 
         <div class="pagination hidden" id="paginationSection">
-            <div class="pagination-info" id="paginationInfo">
-                Showing 0-0 of 0 records
-            </div>
+            <div class="pagination-info" id="paginationInfo" data-i18n="showingNone">Showing 0 of 0 records</div>
 
             <div class="page-numbers">
                 <button class="page-btn" id="firstPage" onclick="goToPage(1)" disabled>«</button>
@@ -557,7 +556,7 @@ FILE: web/smbaudit.html
             </div>
 
             <div class="page-size-selector">
-                <label>Show:</label>
+                <label data-i18n="show">Show:</label>
                 <select id="pageSize" onchange="changePageSize()">
                     <option value="50" selected>50</option>
                     <option value="100">100</option>
@@ -586,7 +585,7 @@ FILE: web/smbaudit.html
         let totalPages = 1;
 
         document.addEventListener('DOMContentLoaded', function() {
-            document.getElementById('headerDate').textContent = new Date().toLocaleDateString('en-US', {
+            document.getElementById('headerDate').textContent = new Date().toLocaleDateString(uiLocale, {
                 month: 'short',
                 day: 'numeric',
                 year: 'numeric'
@@ -679,11 +678,11 @@ FILE: web/smbaudit.html
             if (!btn) return;
 
             if (isActive && refreshTime > 0) {
-                btn.textContent = '🔄 Auto Refresh ON';
+                btn.textContent = t('autoRefreshOn');
                 btn.classList.remove('btn-secondary');
                 btn.classList.add('btn-success');
             } else {
-                btn.textContent = '🔄 Auto Refresh OFF';
+                btn.textContent = t('autoRefreshOff');
                 btn.classList.remove('btn-success');
                 btn.classList.add('btn-secondary');
             }
@@ -707,12 +706,12 @@ FILE: web/smbaudit.html
             const tbody = document.getElementById('logsTable');
 
             try {
-                tbody.innerHTML = '<tr><td colspan="5" class="loading">Loading records...</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="5" class="loading">' + t('loadingRecords') + '</td></tr>';
 
                 const response = await fetch('/audit/smbapi.php?action=getLogs&limit=50000');
 
                 if (!response.ok) {
-                    throw new Error('Failed to load logs');
+                    throw new Error(t('loadFailed'));
                 }
 
                 const result = await response.json();
@@ -731,12 +730,12 @@ FILE: web/smbaudit.html
 
                     applyFilters();
                 } else {
-                    throw new Error(result.error);
+                    throw new Error(result.error === 'Internal server error' ? t('serverError') : result.error);
                 }
 
             } catch (error) {
                 console.error('Error:', error);
-                tbody.innerHTML = '<tr><td colspan="5" class="no-data">Failed to load logs: ' + esc(error.message) + '</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="5" class="no-data">' + t('loadFailed') + ': ' + esc(error.message) + '</td></tr>';
             }
         }
 
@@ -746,10 +745,10 @@ FILE: web/smbaudit.html
 
             if (advFilters.classList.contains('hidden')) {
                 advFilters.classList.remove('hidden');
-                btn.textContent = '⚙️ Hide Advanced Filters';
+                btn.textContent = t('hideAdvanced');
             } else {
                 advFilters.classList.add('hidden');
-                btn.textContent = '⚙️ Advanced Filters';
+                btn.textContent = t('showAdvanced');
             }
         }
 
@@ -801,7 +800,7 @@ FILE: web/smbaudit.html
             const pageLogs = filteredLogs.slice(startIndex, endIndex);
 
             if (pageLogs.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="5" class="no-data">No records found</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="5" class="no-data">' + t('noRecords') + '</td></tr>';
                 return;
             }
 
@@ -873,8 +872,8 @@ FILE: web/smbaudit.html
 
             document.getElementById('paginationInfo').textContent =
                 filteredLogs.length === 0
-                    ? 'Showing 0 of 0 records'
-                    : `Showing ${startIndex}-${endIndex} of ${filteredLogs.length} records`;
+                    ? t('showingNone')
+                    : t('showing', { from: startIndex, to: endIndex, total: filteredLogs.length });
 
             document.getElementById('firstPage').disabled = currentPage === 1;
             document.getElementById('prevPage').disabled = currentPage === 1;
@@ -907,7 +906,7 @@ FILE: web/smbaudit.html
 
         function exportPDF() {
             if (filteredLogs.length === 0) {
-                alert('No records to export');
+                alert(t('nothingToExport'));
                 return;
             }
 
@@ -932,7 +931,7 @@ FILE: web/smbaudit.html
                 });
 
                 if (logsToExport.length === 0) {
-                    alert('No records found for today');
+                    alert(t('nothingToday'));
                     return;
                 }
             }
@@ -945,10 +944,10 @@ FILE: web/smbaudit.html
                 truncated = true;
             }
 
-            const reportTitle = hasFilters ? 'Samba Audit Report - Filtered Results' : `Samba Audit Report - Today (${new Date().toLocaleDateString()})`;
+            const reportTitle = hasFilters ? t('reportFiltered') : t('reportToday', { date: new Date().toLocaleDateString(uiLocale) });
             const reportNote = truncated
-                ? `⚠️ Export limited to first ${MAX_EXPORT} records to prevent browser crash.`
-                : (hasFilters ? 'Filtered results based on your search criteria.' : 'Records from today only.');
+                ? t('exportLimited', { n: MAX_EXPORT })
+                : (hasFilters ? t('noteFiltered') : t('noteToday'));
 
             // build PDF/print HTML with only Timestamp, IP, File columns
             let pdfContent = `<!DOCTYPE html>
@@ -971,11 +970,11 @@ FILE: web/smbaudit.html
         </head>
         <body>
         <h1>${reportTitle}</h1>
-        <p><strong>Generated:</strong> ${new Date().toLocaleString()}</p>
-        <p><strong>Total Records:</strong> ${logsToExport.length}</p>
+        <p><strong>${t('generatedLabel')}</strong> ${new Date().toLocaleString(uiLocale)}</p>
+        <p><strong>${t('totalRecords')}</strong> ${logsToExport.length}</p>
         <div class="info">${reportNote}</div>
         <table>
-        <thead><tr><th class="timestamp">Timestamp</th><th class="ip">IP</th><th class="file">File</th></tr></thead>
+        <thead><tr><th class="timestamp">${t('thTimestamp')}</th><th class="ip">IP</th><th class="file">${t('thFile')}</th></tr></thead>
         <tbody>`;
 
             for (const log of logsToExport) {
@@ -990,7 +989,7 @@ FILE: web/smbaudit.html
 
             const printWindow = window.open('', '_blank');
             if (!printWindow) {
-                alert('Unable to open print window. Check your browser settings.');
+                alert(t('printBlocked'));
                 return;
             }
             printWindow.document.write(pdfContent);

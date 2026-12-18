@@ -143,6 +143,7 @@ register_cron() {
             exit 1
         fi
         if ! { install -m 644 -o root -g root "$(dirname "$script_path")/smbstackenv.sh" "$(dirname "$installed_path")/smbstackenv.sh" \
+            && install -m 644 -o root -g root "$(dirname "$script_path")/smbreport.php" "$(dirname "$installed_path")/smbreport.php" \
             && install -m 750 -o root -g root "$script_path" "$installed_path"; }; then
             log "ERROR: cannot deploy to $installed_path -abort"
             exit 1
@@ -170,68 +171,15 @@ build_report() {
     trap 'rm -f "$report_tmp"; rmdir "$report_tmp_dir"' RETURN
 
     # A file name may contain any byte except NUL and the slash, so the
-    # inventory is NUL-delimited and php writes the JSON.
+    # inventory is NUL-delimited and smbreport.php writes the JSON.
     export SHARED_PATH TOP_ROWS="$top_rows" TOP_FILES="$top_files"
 
     # .recycle is pruned, not filtered afterwards: its paths must never reach
     # the report, which is the same rule smbshared.php and smbweb.conf apply
     if ! find "$SHARED_PATH" -name .recycle -prune -o -type f -printf '%s\0%p\0' \
         2>/dev/null \
-        | php -r '
-            $data = stream_get_contents(STDIN);
-            $parts = explode("\0", $data);
-            $pairs = intdiv(count($parts), 2);
-            $rows = array();
-            for ($i = 0; $i < $pairs; $i++) {
-                $rows[] = array((float) $parts[$i * 2], $parts[$i * 2 + 1]);
-            }
-            $total_bytes = 0.0;
-            $by_ext = array();
-            $by_dir = array();
-            foreach ($rows as $row) {
-                list($size, $path) = $row;
-                $total_bytes += $size;
-                $name = basename($path);
-                $dot = strrpos($name, ".");
-                $ext = ($dot === false || $dot === 0) ? "(none)"
-                    : strtolower(substr($name, $dot + 1));
-                if (!isset($by_ext[$ext])) { $by_ext[$ext] = array(0.0, 0); }
-                $by_ext[$ext][0] += $size;
-                $by_ext[$ext][1]++;
-                $dir = dirname($path);
-                if (!isset($by_dir[$dir])) { $by_dir[$dir] = array(0.0, 0); }
-                $by_dir[$dir][0] += $size;
-                $by_dir[$dir][1]++;
-            }
-            $top = function ($map, $limit, $label) {
-                uasort($map, function ($a, $b) { return $b[0] <=> $a[0]; });
-                $out = array();
-                foreach (array_slice($map, 0, $limit, true) as $key => $val) {
-                    $out[] = array($label => $key, "files" => $val[1],
-                        "bytes" => (int) $val[0]);
-                }
-                return $out;
-            };
-            usort($rows, function ($a, $b) { return $b[0] <=> $a[0]; });
-            $files = array();
-            foreach (array_slice($rows, 0, (int) getenv("TOP_FILES")) as $row) {
-                $files[] = array("path" => $row[1], "bytes" => (int) $row[0]);
-            }
-            $report = array(
-                "generated" => date("Y-m-d H:i:s"),
-                "folder" => getenv("SHARED_PATH"),
-                "total_files" => count($rows),
-                "total_bytes" => (int) $total_bytes,
-                "extensions" => $top($by_ext, (int) getenv("TOP_ROWS"), "name"),
-                "folders" => $top($by_dir, (int) getenv("TOP_ROWS"), "path"),
-                "files" => $files,
-            );
-            $json = json_encode($report, JSON_PRETTY_PRINT
-                | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE);
-            if ($json === false) { exit(1); }
-            echo $json, "\n";
-            exit(0);
-        ' > "$report_tmp"; then
+        | php "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/smbreport.php" \
+        > "$report_tmp"; then
         log "ERROR: report not built, previous one kept -abort"
         return 1
     fi

@@ -30,39 +30,6 @@ fi
 # REQUIREMENTS
 # ------------------------------------------------------------------------------
 
-install_php_hardening() (
-    local conf_dir="${1%/*}/conf.d" target staged
-    [ -d "$conf_dir" ] || return 1
-    target="$conf_dir/99-project-php-hardening.ini"
-    staged=$(mktemp -- "$target.XXXXXXXX") || return 1
-    trap 'rm -f -- "$staged"' EXIT
-    cat > "$staged" <<'PHP_HARDENING' || return 1
-expose_php = Off
-display_errors = Off
-display_startup_errors = Off
-log_errors = On
-allow_url_include = Off
-enable_dl = Off
-session.use_strict_mode = 1
-session.use_only_cookies = 1
-session.cookie_httponly = 1
-session.upload_progress.enabled = 0
-file_uploads = Off
-upload_max_filesize = 2M
-post_max_size = 8M
-max_file_uploads = 20
-PHP_HARDENING
-    [ ! -L "$target" ] || return 1
-    if [ -e "$target" ]; then
-        [ -f "$target" ] || return 1
-        if cmp -s -- "$staged" "$target" && [ "$(stat -c %a -- "$target")" = 644 ]; then
-            return 0
-        fi
-        [ -f "$target.bak" ] || cp -p -- "$target" "$target.bak" || return 1
-    fi
-    chmod 0644 -- "$staged" && mv -fT -- "$staged" "$target"
-)
-
 prompt_smb_net_iface() {
     choose_lan_interface "${SMBSTACK_IFACE:-}"
     iface_answer="$lan_iface_answer"
@@ -303,6 +270,39 @@ UH_CIDR='^(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9][0-9]|[0-9])\.(25[0-5]|2[0-4][0-9]
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
+install_php_hardening() (
+    local conf_dir="${1%/*}/conf.d" target staged
+    [ -d "$conf_dir" ] || return 1
+    target="$conf_dir/99-project-php-hardening.ini"
+    staged=$(mktemp -- "$target.XXXXXXXX") || return 1
+    trap 'rm -f -- "$staged"' EXIT
+    cat > "$staged" <<'PHP_HARDENING' || return 1
+expose_php = Off
+display_errors = Off
+display_startup_errors = Off
+log_errors = On
+allow_url_include = Off
+enable_dl = Off
+session.use_strict_mode = 1
+session.use_only_cookies = 1
+session.cookie_httponly = 1
+session.upload_progress.enabled = 0
+file_uploads = Off
+upload_max_filesize = 2M
+post_max_size = 8M
+max_file_uploads = 20
+PHP_HARDENING
+    [ ! -L "$target" ] || return 1
+    if [ -e "$target" ]; then
+        [ -f "$target" ] || return 1
+        if cmp -s -- "$staged" "$target" && [ "$(stat -c %a -- "$target")" = 644 ]; then
+            return 0
+        fi
+        [ -f "$target.bak" ] || cp -p -- "$target" "$target.bak" || return 1
+    fi
+    chmod 0644 -- "$staged" && mv -fT -- "$staged" "$target"
+)
+
 # UPDATE CHECKS
 update_error() {
     if declare -F err >/dev/null; then
@@ -494,10 +494,10 @@ update_wait() {
 
 update_stop_daemon() {
     local script="$1" pids
-    pids=$(update_pids "$script") || update_error "cannot inspect processes: $script"
+    pids=$(update_pids "$script") || update_error "cannot inspect processes: $(basename "$script")"
     if [ -n "$pids" ]; then
         update_daemons+=("$script")
-        bash "$script" --stop || update_error "cannot stop daemon: $script"
+        bash "$script" --stop || update_error "cannot stop daemon: $(basename "$script")"
         update_wait "$script"
     fi
 }
@@ -546,7 +546,7 @@ update_apply() {
         owner="${update_files[i+3]}"
         if [[ "$mode" == d* ]]; then
             install -d -m "${mode#d}" -o "${owner%:*}" -g "${owner#*:}" -- "$target" \
-                || update_error "cannot prepare directory: $target"
+                || update_error "cannot prepare directory: $(basename "$target")"
             continue
         fi
         if [ -z "$source" ]; then
@@ -582,8 +582,8 @@ update_resume() {
         }
     done
     for script in "${update_daemons[@]}"; do
-        bash "$script" --start || update_error "cannot start daemon: $script"
-        [ -n "$(update_pids "$script")" ] || update_error "daemon did not start: $script"
+        bash "$script" --start || update_error "cannot start daemon: $(basename "$script")"
+        [ -n "$(update_pids "$script")" ] || update_error "daemon did not start: $(basename "$script")"
     done
 }
 
@@ -767,7 +767,7 @@ retry_cmd() {
 # conflicting packages
 check_conflicts() {
     local role="$1"; shift
-    local found=()
+    local found=() dep_pkg
     for dep_pkg in "$@"; do
         if dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null | grep -q "ok installed"; then
             found+=("$dep_pkg")
@@ -827,7 +827,7 @@ query_port_listeners() {
 } 3>&1
 
 check_repo() {
-    local missing_dir=0
+    local missing_dir=0 repo_subdir
     for repo_subdir in "$acl_dir" "$conf_dir" "$tools_dir" "$web_dir"; do
         if [ ! -d "$repo_subdir" ] || [ -z "$(ls -A "$repo_subdir" 2>/dev/null)" ]; then
             missing_dir=1
@@ -846,6 +846,8 @@ check_repo
 
 # shared folder setup
 select_shared_folder() {
+    local actual_owner actual_group actual_mode shared_subdir dir_owner dir_group dir_mode
+    local shared_file file_owner file_group file_mode
     echo ""
     echo "Shared folder setup"
     echo "-------------------"
@@ -1525,7 +1527,7 @@ apply_setup_lan() (
         abort "requested IPv4 is active on another interface -abort"
     fi
 
-    temp=$(mktemp -d /tmp/pydhcp-lan.XXXXXXXX) || abort "cannot stage LAN configuration -abort"
+    temp=$(mktemp -d /tmp/smbstack-lan.XXXXXXXX) || abort "cannot stage LAN configuration -abort"
     restore_setup_lan() {
         local status=$? target attempt restore_ok=true
         trap - EXIT
@@ -1924,7 +1926,7 @@ do_install() {
         check_static_lan "$iface_answer" "${lan_cidr_answer%/*}"
     fi
 
-    local dep_pkg
+    local dep_pkg web_file deploy_file escaped_user apache_php_ini proxy_list
     local -a script_deps=() component_pkgs=()
     for dep_pkg in "${apt_deps[@]}"; do
         case "$dep_pkg" in
@@ -2096,7 +2098,7 @@ EOF
         unset smb_guest_pass
     fi
 
-    # veto list required by the include line in smb.conf. Open per rules.md 14:
+    # veto list required by the include line in smb.conf. Open to all users:
     # smbd's per-connection child reads the include as the authenticated user.
     install -d -m 755 -o root -g root "$smbstack_acl"
     install -m 644 -o root -g root "$acl_dir/commonveto.txt" \
@@ -2162,9 +2164,9 @@ EOF
     if ! install -m 644 -o root -g root "$tools_dir/smbstackenv.sh" "$smbstack_tools/smbstackenv.sh"; then
         abort "cannot deploy smbstackenv.sh -abort"
     fi
-    if ! { cp -f "$tools_dir"/*.sh "$smbstack_tools/" \
+    if ! { cp -f "$tools_dir"/*.sh "$tools_dir/smbreport.php" "$smbstack_tools/" \
         && chmod 750 "$smbstack_tools"/*.sh \
-        && chmod 644 "$smbstack_tools/smbstackenv.sh"; }; then
+        && chmod 644 "$smbstack_tools/smbstackenv.sh" "$smbstack_tools/smbreport.php"; }; then
         abort "cannot deploy tools -abort"
     fi
 
@@ -2221,14 +2223,10 @@ SHARED_NAME=$folder_answer
 SHARED_PATH=$share_dir
 
 # Network
-SMB_NET=$net_answer
 SMB_IFACE=$iface_answer
 SERVER_IP=$detected_ip
 # Web panel port. Run smbsetup.sh --update after changing it
 SMB_PANEL_PORT=$default_panel_port
-
-# Samba
-SMBNAME=$samba_account
 
 # Logs
 # MAX_LOG_LINES: maximum audit records returned by smbapi.php per request
@@ -2323,12 +2321,12 @@ do_update() {
     load_smbstack_env "$smbstack_env" "$env_keys" || abort "cannot read smbstack.env -abort"
     update_reset /etc/cron.d/smbstack
     local file mode
-    for file in smbapi.php smbreport.html icon.svg smbaudit.html smbshared.php index.php smbaudit-diagnostic.php sw.js manifest.json; do
+    for file in smbapi.php smbreport.html icon.svg smbaudit.html smbshared.php index.php smbaudit-diagnostic.php sw.js manifest.json i18n.js; do
         update_file "$web_dir/$file" "$smbstack_web/$file" 644 www-data:www-data
     done
-    for file in smbbk.sh smbreport.sh smbwatch.sh smbstackenv.sh; do
+    for file in smbbk.sh smbreport.sh smbreport.php smbwatch.sh smbstackenv.sh; do
         mode=750
-        [ "$file" != smbstackenv.sh ] || mode=644
+        case "$file" in smbstackenv.sh|smbreport.php) mode=644 ;; esac
         update_file "$tools_dir/$file" "$smbstack_tools/$file" "$mode" root:root
     done
     # Wait for a running watchdog before copying files
@@ -2372,7 +2370,7 @@ do_update() {
     escaped_user=$(printf '%s' "$LOCAL_USER" | tr -d '\n' | sed 's/[&/\\|]/\\&/g')
     for deploy_file in smbshared.php; do
         sed -i "s|your_user|$escaped_user|g; s|compartida|$SHARED_NAME|g" "$smbstack_web/$deploy_file" \
-            || update_error "cannot configure file: $smbstack_web/$deploy_file"
+            || update_error "cannot configure $deploy_file"
     done
     install_project_logrotate || update_error "cannot configure smbstack log rotation"
     register_project_cron "$SHARED_PATH" || update_error "cannot regenerate smbstack cron"
@@ -2457,12 +2455,6 @@ do_uninstall() {
         abort "smbbk.sh: missing or not executable -abort"
     fi
 
-    # load samba username and shared path from env
-    uninstall_shared_path=""
-    if [ -f "$smbstack_env" ]; then
-        load_smbstack_env "$smbstack_env" "$env_keys"
-        uninstall_shared_path="${SHARED_PATH:-}"
-    fi
     local account_name
     for account_name in "${remove_accounts[@]}"; do
         if pdbedit -x "$account_name" >/dev/null 2>&1; then
@@ -2528,6 +2520,7 @@ do_uninstall() {
 # ------------------------------------------------------------------------------
 
 do_status() {
+    local service_name probe_port
     echo "=== Samba Services ==="
     for service_name in smbd winbind; do
         if systemctl is-active --quiet "$service_name"; then
@@ -2577,6 +2570,7 @@ do_status() {
 
 # Interactive menu shown when the script runs without arguments
 show_menu() {
+    local menu_option
     while true; do
         echo ""
         echo "==== SMBStack Installation Menu ===="
@@ -2606,7 +2600,7 @@ show_menu() {
 # LOAD_CONF
 # Load the shared configuration reader
 source "$tools_dir/smbstackenv.sh"
-env_keys='LOCAL_USER SHARED_NAME SHARED_PATH SMB_NET SMB_IFACE SMBNAME SERVER_IP SMB_PANEL_PORT'
+env_keys='LOCAL_USER SHARED_NAME SHARED_PATH SMB_IFACE SERVER_IP SMB_PANEL_PORT'
 
 # ------------------------------------------------------------------------------
 # ACTIONS
@@ -2628,5 +2622,9 @@ case "${1:-}" in
         exit 1
         ;;
 esac
+
+# ------------------------------------------------------------------------------
+# END
+# ------------------------------------------------------------------------------
 
 log "INFO: smbsetup done"

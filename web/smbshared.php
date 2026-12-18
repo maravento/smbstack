@@ -4,9 +4,9 @@
 ////////////////////////////////////////////////////////////////////////////////
 //
 // smbstack - Shared Folder Browser
-// FILE: web/smbshared.phpanan
+// FILE: web/smbshared.php
 // https://github.com/maravento/smbstack
-//a
+//
 ////////////////////////////////////////////////////////////////////////////////
 
 // CSRF protection: no login is required by design (this is a guest-access
@@ -38,7 +38,7 @@ if (file_exists($env_file)) {
 }
 if (!$base_path || !is_dir($base_path)) {
     http_response_code(500);
-    die('Shared folder not configured. Check /etc/smbstack/smbstack.env');
+    die('<meta charset="utf-8"><p data-i18n="notConfigured">Shared folder not configured. Check /etc/smbstack/smbstack.env</p><script src="/i18n.js"></script>');
 }
 
 // Audit log writer
@@ -186,7 +186,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_FILES['upload']) || isset(
     }
     $upload_depth = $request === '' ? 0 : substr_count(trim($request, '/'), '/') + 1;
     if ($upload_depth < 1) {
-        header('Location: ?path=' . urlencode($request) . '&msg=protected');
+        header('Location: ?path=' . urlencode($request) . '&msg=root_locked');
         exit;
     }
     $tree = isset($_POST['upload_tree']);
@@ -281,7 +281,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['mkdir'])) {
     }
     $mkdir_depth = $request === '' ? 0 : substr_count(trim($request, '/'), '/') + 1;
     if ($mkdir_depth < 1) {
-        header('Location: ?path=' . urlencode($request) . '&msg=protected');
+        header('Location: ?path=' . urlencode($request) . '&msg=root_locked');
         exit;
     }
     $dir_name = basename(trim($_POST['mkdir']));
@@ -321,7 +321,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['newfile'])) {
     }
     $newfile_depth = $request === '' ? 0 : substr_count(trim($request, '/'), '/') + 1;
     if ($newfile_depth < 1) {
-        header('Location: ?path=' . urlencode($request) . '&msg=protected');
+        header('Location: ?path=' . urlencode($request) . '&msg=root_locked');
         exit;
     }
     $file_name = basename(trim($_POST['newfile']));
@@ -339,7 +339,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['newfile'])) {
     }
     $target = $full_path . '/' . $file_name;
     if (file_exists($target) || is_link($target)) {
-        header('Location: ?path=' . urlencode($request) . '&msg=exists');
+        header('Location: ?path=' . urlencode($request) . '&msg=newfile_exists');
         exit;
     }
     $content = isset($_POST['newfile_content']) ? (string) $_POST['newfile_content'] : '';
@@ -358,9 +358,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['newfile'])) {
 // Recycle handler
 //
 // Layout: .recycle/www-data/<YYYYMMDD>/<original relative path>
-// The date subfolder matches the date-based organization already used by
-// this server's other recycle bin (.recycle/20260622/... etc.), and the
-// original relative path is preserved underneath it (same idea as Samba's
+// The date subfolder follows the one smbwatch uses
+// (.recycle/smbwatch/YYYYMMDD), and the original relative path is preserved underneath it (same idea as Samba's
 // recycle:keeptree) so a file from LOCALSEND/foto.jpg ends up at
 // .recycle/www-data/20260622/LOCALSEND/foto.jpg instead of losing its
 // folder context.
@@ -436,7 +435,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['recycle'])) {
 }
 
 $msg = isset($_GET['msg']) ? $_GET['msg'] : '';
-$allowed_msgs = ['success', 'partial', 'recycled', 'protected', 'mkdir_success', 'mkdir_error', 'newfile_success', 'newfile_error', 'exists', 'upload_exists', 'csrf_error', 'error', 'tree_success', 'tree_partial', 'tree_error', 'tree_limit'];
+$allowed_msgs = ['success', 'partial', 'recycled', 'protected', 'root_locked', 'mkdir_success', 'mkdir_error', 'newfile_success', 'newfile_error', 'exists', 'newfile_exists', 'upload_exists', 'csrf_error', 'error', 'tree_success', 'tree_partial', 'tree_error', 'tree_limit'];
 if (!in_array($msg, $allowed_msgs, true)) $msg = '';
 
 $parts = $in_subdir ? explode('/', trim($request, '/')) : [];
@@ -444,7 +443,7 @@ $parts = $in_subdir ? explode('/', trim($request, '/')) : [];
 $items = scandir($full_path);
 if ($items === false) {
     http_response_code(500);
-    die('Unable to read directory.');
+    die('<meta charset="utf-8"><p data-i18n="cannotReadDir">Unable to read directory.</p><script src="/i18n.js"></script>');
 }
 $dirs  = [];
 $files = [];
@@ -534,7 +533,8 @@ if ($total_size === null) {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SMBstack — Shared Folder</title>
+    <title data-i18n="titleShared">SMBstack — Shared Folder</title>
+    <script src="/i18n.js"></script>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📁</text></svg>" type="image/svg+xml">
     <style>
         :root {
@@ -795,58 +795,62 @@ if ($total_size === null) {
 <body>
 
 <div class="header" style="display:flex;justify-content:center;">
-    <h1>📁 SMBstack &mdash; Shared Folder</h1>
+    <h1>📁 SMBstack &mdash; <span data-i18n="sharedFolder">Shared Folder</span></h1>
 </div>
 
 <?php if ($msg === 'success'): ?>
-<div class="alert alert-success">✅ File uploaded successfully.</div>
+<div class="alert alert-success">✅ <span data-i18n="msgUploaded">File uploaded successfully.</span></div>
 <?php elseif ($msg === 'tree_success'): ?>
-<div class="alert alert-success">✅ Upload complete.</div>
+<div class="alert alert-success">✅ <span data-i18n="msgUploadComplete">Upload complete.</span></div>
 <?php elseif ($msg === 'tree_partial'): ?>
-<div class="alert alert-warning">⚠️ Some items could not be uploaded or already exist.</div>
+<div class="alert alert-warning">⚠️ <span data-i18n="msgTreePartial">Some items could not be uploaded or already exist.</span></div>
 <?php elseif ($msg === 'tree_error'): ?>
-<div class="alert alert-error">❌ Folder upload failed. Check folder names, permissions and file sizes.</div>
+<div class="alert alert-error">❌ <span data-i18n="msgTreeError">Folder upload failed. Check folder names, permissions and file sizes.</span></div>
 <?php elseif ($msg === 'tree_limit'): ?>
-<div class="alert alert-error">❌ The upload was incomplete. Check the server file count and size limits.</div>
+<div class="alert alert-error">❌ <span data-i18n="msgTreeLimit">The upload was incomplete. Check the server file count and size limits.</span></div>
 <?php elseif (($msg ?? '') === 'partial'): ?>
-<div class="alert alert-warning">⚠️ Some files were uploaded, but others failed.</div>
+<div class="alert alert-warning">⚠️ <span data-i18n="msgPartial">Some files were uploaded, but others failed.</span></div>
 <?php elseif ($msg === 'recycled'): ?>
-<div class="alert alert-success">🗑️ Item moved to recycle bin.</div>
+<div class="alert alert-success">🗑️ <span data-i18n="msgRecycled">Item moved to recycle bin.</span></div>
 <?php elseif ($msg === 'protected'): ?>
-<div class="alert alert-error">🔒 Root folders cannot be deleted.</div>
+<div class="alert alert-error">🔒 <span data-i18n="msgProtected">Root folders cannot be deleted.</span></div>
+<?php elseif ($msg === 'root_locked'): ?>
+<div class="alert alert-error">🔒 <span data-i18n="msgRootLocked">Not allowed in root: open a folder first.</span></div>
 <?php elseif ($msg === 'mkdir_success'): ?>
-<div class="alert alert-success">✅ Folder created successfully.</div>
+<div class="alert alert-success">✅ <span data-i18n="msgFolderCreated">Folder created successfully.</span></div>
 <?php elseif ($msg === 'mkdir_error'): ?>
-<div class="alert alert-error">❌ Could not create folder. Check permissions.</div>
+<div class="alert alert-error">❌ <span data-i18n="msgFolderFailed">Could not create folder. Check permissions.</span></div>
 <?php elseif ($msg === 'newfile_success'): ?>
-<div class="alert alert-success">✅ File created successfully.</div>
+<div class="alert alert-success">✅ <span data-i18n="msgFileCreated">File created successfully.</span></div>
 <?php elseif ($msg === 'newfile_error'): ?>
-<div class="alert alert-error">❌ Could not create file. Check permissions.</div>
+<div class="alert alert-error">❌ <span data-i18n="msgFileFailed">Could not create file. Check permissions.</span></div>
 <?php elseif ($msg === 'exists'): ?>
-<div class="alert alert-error">⚠️ A folder with that name already exists.</div>
+<div class="alert alert-error">⚠️ <span data-i18n="msgFolderExists">Folder not created: name already in use.</span></div>
+<?php elseif ($msg === 'newfile_exists'): ?>
+<div class="alert alert-error">⚠️ <span data-i18n="msgFileExists">File not created: name already in use.</span></div>
 <?php elseif ($msg === 'upload_exists'): ?>
-<div class="alert alert-error">⚠️ Upload skipped: a file with that name already exists.</div>
+<div class="alert alert-error">⚠️ <span data-i18n="msgUploadExists">Upload skipped: a file with that name already exists.</span></div>
 <?php elseif ($msg === 'csrf_error'): ?>
-<div class="alert alert-error">🔄 Security check failed (page may be stale). Please reload the page and try again.</div>
+<div class="alert alert-error">🔄 <span data-i18n="msgCsrf">Security check failed (page may be stale). Please reload the page and try again.</span></div>
 <?php elseif ($msg === 'error'): ?>
-<div class="alert alert-error">❌ Operation failed. Check permissions.</div>
+<div class="alert alert-error">❌ <span data-i18n="msgError">Operation failed. Check permissions.</span></div>
 <?php endif; ?>
 
 <div class="stats-bar">
     <div class="stats-info">
-        <span>📁 <?= $total_dirs ?> folder<?= $total_dirs !== 1 ? 's' : '' ?></span>
-        <span>📎 <?= $total_files ?> file<?= $total_files !== 1 ? 's' : '' ?></span>
+        <span>📁 <span data-i18n="folders" data-n="<?= $total_dirs ?>"><?= $total_dirs ?> folder<?= $total_dirs !== 1 ? 's' : '' ?></span></span>
+        <span>📎 <span data-i18n="files" data-n="<?= $total_files ?>"><?= $total_files ?> file<?= $total_files !== 1 ? 's' : '' ?></span></span>
         <span>💾 <?= format_size($total_size) ?></span>
     </div>
     <div class="toolbar">
-        <button class="btn btn-primary" onclick="location.reload()">🔄 Reload</button>
-        <button class="btn btn-success" onclick="document.getElementById('upload-area').classList.toggle('open');document.getElementById('mkdir-area').classList.remove('open');document.getElementById('newfile-area').classList.remove('open')">⬆️ Upload</button>
-        <button class="btn btn-secondary" onclick="document.getElementById('mkdir-area').classList.toggle('open');document.getElementById('upload-area').classList.remove('open');document.getElementById('newfile-area').classList.remove('open')">📁 New Folder</button>
-        <button class="btn btn-secondary" onclick="document.getElementById('newfile-area').classList.toggle('open');document.getElementById('upload-area').classList.remove('open');document.getElementById('mkdir-area').classList.remove('open')">📄 New File</button>
+        <button class="btn btn-primary" onclick="location.reload()">🔄 <span data-i18n="reload">Reload</span></button>
+        <button class="btn btn-success" onclick="document.getElementById('upload-area').classList.toggle('open');document.getElementById('mkdir-area').classList.remove('open');document.getElementById('newfile-area').classList.remove('open')">⬆️ <span data-i18n="upload">Upload</span></button>
+        <button class="btn btn-secondary" onclick="document.getElementById('mkdir-area').classList.toggle('open');document.getElementById('upload-area').classList.remove('open');document.getElementById('newfile-area').classList.remove('open')">📁 <span data-i18n="newFolder">New Folder</span></button>
+        <button class="btn btn-secondary" onclick="document.getElementById('newfile-area').classList.toggle('open');document.getElementById('upload-area').classList.remove('open');document.getElementById('mkdir-area').classList.remove('open')">📄 <span data-i18n="newFile">New File</span></button>
         <?php if ($files): ?>
-        <button type="button" class="btn btn-success" id="download-selected" onclick="downloadSelectedFiles()" disabled>⬇️ Download Selected</button>
+        <button type="button" class="btn btn-success" id="download-selected" onclick="downloadSelectedFiles()" disabled>⬇️ <span data-i18n="downloadSelected">Download Selected</span></button>
         <?php endif; ?>
-        <a class="btn btn-secondary" href="/audit/">📊 Audit</a>
+        <a class="btn btn-secondary" href="/audit/">📊 <span data-i18n="tabAudit">Audit</span></a>
     </div>
 </div>
 
@@ -854,33 +858,33 @@ if ($total_size === null) {
     <form method="POST" enctype="multipart/form-data" id="upload-form" onsubmit="return handleUploadSubmit(event)">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
         <label class="btn btn-secondary" style="cursor:pointer;margin:0">
-            📂 Select Files or Folder
+            📂 <span data-i18n="selectFilesOrFolder">Select Files or Folder</span>
             <input type="file" name="upload[]" id="upload-input" required multiple style="display:none" onchange="resetUploadTree(this)">
         </label>
         <span id="upload-filenames" style="color:#6c757d;font-size:var(--fs-sm);flex:1"></span>
-        <button type="submit" class="btn btn-success" id="btn-send">⬆️ Send</button>
-        <button type="button" class="btn btn-secondary" onclick="cancelUpload()">✖️ Cancel</button>
+        <button type="submit" class="btn btn-success" id="btn-send">⬆️ <span data-i18n="send">Send</span></button>
+        <button type="button" class="btn btn-secondary" onclick="cancelUpload()">✖️ <span data-i18n="cancel">Cancel</span></button>
     </form>
     <div class="upload-progress" id="upload-progress"><div class="upload-progress-bar" id="upload-progress-bar"></div></div>
-    <div class="upload-hint">or drag &amp; drop files and folders here</div>
+    <div class="upload-hint" data-i18n="dropHint">or drag &amp; drop files and folders here</div>
 </div>
 
 <div class="mkdir-area" id="mkdir-area">
     <form method="POST">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
-        <input type="text" name="mkdir" placeholder="Folder name" required style="flex:1;padding:var(--sp-2) var(--sp-3);border-radius:6px;border:1px solid #ced4da;font-size:var(--fs-sm)">
-        <button type="submit" class="btn btn-secondary">✔️ Create</button>
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('mkdir-area').classList.remove('open')">✖️ Cancel</button>
+        <input type="text" name="mkdir" placeholder="Folder name" data-i18n-placeholder="folderName" required style="flex:1;padding:var(--sp-2) var(--sp-3);border-radius:6px;border:1px solid #ced4da;font-size:var(--fs-sm)">
+        <button type="submit" class="btn btn-secondary">✔️ <span data-i18n="create">Create</span></button>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('mkdir-area').classList.remove('open')">✖️ <span data-i18n="cancel">Cancel</span></button>
     </form>
 </div>
 
 <div class="mkdir-area" id="newfile-area">
     <form method="POST" style="align-items:flex-start">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
-        <input type="text" name="newfile" placeholder="File name (e.g. notes.txt)" required style="flex:1;min-width:160px;padding:var(--sp-2) var(--sp-3);border-radius:6px;border:1px solid #ced4da;font-size:var(--fs-sm)">
-        <textarea name="newfile_content" placeholder="Optional content..." rows="2" style="flex:2;min-width:200px;padding:var(--sp-2) var(--sp-3);border-radius:6px;border:1px solid #ced4da;font-size:var(--fs-sm);font-family:inherit;resize:vertical"></textarea>
-        <button type="submit" class="btn btn-secondary">✔️ Create</button>
-        <button type="button" class="btn btn-secondary" onclick="document.getElementById('newfile-area').classList.remove('open')">✖️ Cancel</button>
+        <input type="text" name="newfile" placeholder="File name (e.g. notes.txt)" data-i18n-placeholder="fileName" required style="flex:1;min-width:160px;padding:var(--sp-2) var(--sp-3);border-radius:6px;border:1px solid #ced4da;font-size:var(--fs-sm)">
+        <textarea name="newfile_content" placeholder="Optional content..." data-i18n-placeholder="optionalContent" rows="2" style="flex:2;min-width:200px;padding:var(--sp-2) var(--sp-3);border-radius:6px;border:1px solid #ced4da;font-size:var(--fs-sm);font-family:inherit;resize:vertical"></textarea>
+        <button type="submit" class="btn btn-secondary">✔️ <span data-i18n="create">Create</span></button>
+        <button type="button" class="btn btn-secondary" onclick="document.getElementById('newfile-area').classList.remove('open')">✖️ <span data-i18n="cancel">Cancel</span></button>
     </form>
 </div>
 
@@ -904,10 +908,10 @@ if ($total_size === null) {
     <table>
         <thead>
             <tr>
-                <th style="width:45%">Name</th>
-                <th style="width:12%">Size</th>
-                <th style="width:20%">Modified</th>
-                <th style="width:23%">Actions</th>
+                <th style="width:45%" data-i18n="name">Name</th>
+                <th style="width:12%" data-i18n="size">Size</th>
+                <th style="width:20%" data-i18n="modified">Modified</th>
+                <th style="width:23%" data-i18n="actions">Actions</th>
             </tr>
         </thead>
         <tbody>
@@ -917,7 +921,7 @@ if ($total_size === null) {
                 <td colspan="4">
                     <div class="name-cell">
                         <span>⬆️</span>
-                        <a class="dir-link" href="?path=<?= urlencode($parent) ?>">.. (parent folder)</a>
+                        <a class="dir-link" href="?path=<?= urlencode($parent) ?>" data-i18n="parentFolder">.. (parent folder)</a>
                     </div>
                 </td>
             </tr>
@@ -937,9 +941,9 @@ if ($total_size === null) {
                 <td class="muted">&mdash;</td>
                 <td class="muted"><?= date('Y-m-d H:i', $mtime) ?></td>
                 <td><div class="action-cell">
-                    <a class="btn btn-primary" href="?path=<?= urlencode($rel) ?>">📂 Open</a>
+                    <a class="btn btn-primary" href="?path=<?= urlencode($rel) ?>">📂 <span data-i18n="open">Open</span></a>
                     <?php if (substr_count($rel, '/') >= 1): ?>
-                    <form method="POST" style="display:inline" onsubmit="return confirm('Move this folder to recycle bin?')">
+                    <form method="POST" style="display:inline" onsubmit="return confirm(t('confirmFolder'))">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
                         <input type="hidden" name="recycle" value="<?= htmlspecialchars($rel) ?>">
                         <button type="submit" class="btn btn-danger">🗑️</button>
@@ -962,7 +966,7 @@ if ($total_size === null) {
             <tr>
                 <td>
                     <div class="name-cell">
-                        <input type="checkbox" class="download-choice" aria-label="Select <?= htmlspecialchars($file) ?> for download" onchange="updateDownloadSelection()">
+                        <input type="checkbox" class="download-choice" aria-label="Select <?= htmlspecialchars($file) ?> for download" data-i18n-aria="selectFile" data-name="<?= htmlspecialchars($file) ?>" onchange="updateDownloadSelection()">
                         <span><?= get_icon($file) ?></span>
                         <a href="<?= htmlspecialchars($dl_url) ?>" target="_blank"><?= htmlspecialchars($file) ?></a>
                     </div>
@@ -971,15 +975,15 @@ if ($total_size === null) {
                 <td class="muted"><?= date('Y-m-d H:i', $mtime) ?></td>
                 <td><div class="action-cell">
                     <?php if ($is_image): ?>
-                    <button type="button" class="btn btn-primary" onclick="openPreview('<?= htmlspecialchars($dl_url, ENT_QUOTES) ?>','image')">👁️ Preview</button>
+                    <button type="button" class="btn btn-primary" onclick="openPreview('<?= htmlspecialchars($dl_url, ENT_QUOTES) ?>','image')">👁️ <span data-i18n="preview">Preview</span></button>
                     <?php elseif ($is_pdf): ?>
-                    <button type="button" class="btn btn-primary" onclick="openPreview('<?= htmlspecialchars($dl_url, ENT_QUOTES) ?>','pdf')">👁️ Preview</button>
+                    <button type="button" class="btn btn-primary" onclick="openPreview('<?= htmlspecialchars($dl_url, ENT_QUOTES) ?>','pdf')">👁️ <span data-i18n="preview">Preview</span></button>
                     <?php else: ?>
-                    <a class="btn btn-primary" href="<?= htmlspecialchars($dl_url) ?>" target="_blank">👁️ View</a>
+                    <a class="btn btn-primary" href="<?= htmlspecialchars($dl_url) ?>" target="_blank">👁️ <span data-i18n="view">View</span></a>
                     <?php endif; ?>
-                    <a class="btn btn-success" href="<?= htmlspecialchars($dl_url) ?>" download>⬇️ Download</a>
+                    <a class="btn btn-success" href="<?= htmlspecialchars($dl_url) ?>" download>⬇️ <span data-i18n="download">Download</span></a>
                     <?php if (substr_count($rel, '/') >= 1): ?>
-                    <form method="POST" style="display:inline" onsubmit="return confirm('Move this file to recycle bin?')">
+                    <form method="POST" style="display:inline" onsubmit="return confirm(t('confirmFile'))">
                         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
                         <input type="hidden" name="recycle" value="<?= htmlspecialchars($rel) ?>">
                         <button type="submit" class="btn btn-danger">🗑️</button>
@@ -990,7 +994,7 @@ if ($total_size === null) {
         <?php endforeach; ?>
 
         <?php if (empty($dirs) && empty($files)): ?>
-            <tr><td colspan="4"><div class="no-data">📭 Empty folder</div></td></tr>
+            <tr><td colspan="4"><div class="no-data">📭 <span data-i18n="emptyFolder">Empty folder</span></div></td></tr>
         <?php endif; ?>
         </tbody>
     </table>
@@ -1048,7 +1052,7 @@ function updateUploadLabel(input) {
     var n = input.files.length;
     document.getElementById('upload-filenames').textContent = n === 1
         ? '✔️ ' + input.files[0].name.substring(0, 40)
-        : n ? '✔️ ' + n + ' files selected' : '';
+        : n ? '✔️ ' + t('filesSelected', { n: n }) : '';
 }
 
 var uploadTree = null;
@@ -1133,10 +1137,10 @@ async function handleUploadDrop(e) {
         input.required = false;
         uploadTree = tree;
         document.getElementById('upload-filenames').textContent =
-            tree.directories.length + ' folders, ' + tree.files.length + ' files selected';
+            t('treeSelected', { folders: tree.directories.length, n: tree.files.length });
     } catch (error) {
         if (readingUploadTree === tree) {
-            alert('Could not read the dropped folder. Select it again and retry.');
+            alert(t('dropFailed'));
         }
     } finally {
         if (readingUploadTree === tree) {
@@ -1171,27 +1175,27 @@ function handleUploadSubmit(e) {
         }
     };
     btn.disabled = true;
-    btn.textContent = '⏳ Uploading...';
+    btn.textContent = '⏳ ' + t('uploading');
     progressWrap.style.display = 'block';
     progressBar.style.width = '0%';
     function uploadFailed(message) {
         btn.disabled = false;
-        btn.textContent = '⬆️ Send';
+        btn.textContent = '⬆️ ' + t('send');
         progressWrap.style.display = 'none';
         alert(message);
     }
     xhr.onload = function() {
         if (xhr.status === 413 || (tree && xhr.status === 200
             && (!xhr.responseURL || !new URL(xhr.responseURL).searchParams.has('msg')))) {
-            uploadFailed('Upload rejected. Check the server upload size and file count limits.');
+            uploadFailed(t('uploadRejected'));
         } else if (xhr.status >= 400) {
-            uploadFailed('Upload failed (HTTP ' + xhr.status + ').');
+            uploadFailed(t('uploadHttp', { status: xhr.status }));
         } else {
             window.location = xhr.responseURL || window.location.href;
         }
     };
     xhr.onerror = function() {
-        uploadFailed('Upload failed. Please check your connection and try again.');
+        uploadFailed(t('uploadNetwork'));
     };
     xhr.send(data);
     return false;

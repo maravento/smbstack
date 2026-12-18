@@ -76,7 +76,7 @@ installed_path="/etc/smbstack/tools/$(basename "$0")"
 restore_tmp=""
 
 # temp file for user/group snapshot -- always cleaned up on exit
-tmp_users_file=$(mktemp)
+tmp_users_file=$(mktemp /tmp/tmp.XXXXXXXXXX)
 chmod 600 "$tmp_users_file"
 trap 'rm -f "$tmp_users_file"' EXIT
 
@@ -84,8 +84,6 @@ trap 'rm -f "$tmp_users_file"' EXIT
 # FUNCTIONS
 # ------------------------------------------------------------------------------
 
-# Monthly is the floor, not a recommendation: it exists so an untouched
-# system still has a recent copy. Run it by hand before any change.
 # CRON_D
 # Replace one task; retain other project tasks and serialize writers.
 cron_d_set() (
@@ -123,6 +121,8 @@ cron_d_set() (
     fi
 )
 
+# Monthly is the floor, not a recommendation: it exists so an untouched
+# system still has a recent copy. Run it by hand before any change.
 register_cron() {
     # Deploy self first: the cron entry must point at a path that exists,
     # whether this ran from the repo or from its final location.
@@ -245,9 +245,9 @@ do_backup() {
                 cat -- "$zip_output" >&2
                 rm -f -- "$zip_output"
             ' EXIT
-            zip -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}" >"$zip_output" 2>&1
         else
-            zip -r -q -y "$backup_part" "${backup_list[@]}"
+            zip -MM -r -q -y "$backup_part" "${backup_list[@]}"
         fi
     ); then
         trap - INT
@@ -342,9 +342,12 @@ do_restore() {
             exit 1
         fi
     done
-    if ! (umask 022; unzip -X -K -q "${restore_tmp}/copy.zip" -d "$stage") \
-       || [ ! -f "${stage}${smbstack_env}" ]; then
+    if ! (umask 022; unzip -X -K -q "${restore_tmp}/copy.zip" -d "$stage"); then
         log "ERROR: cannot extract $copy_name -abort"
+        exit 1
+    fi
+    if [ ! -f "${stage}${smbstack_env}" ]; then
+        log "ERROR: smbstack.env missing from backup -abort"
         exit 1
     fi
     # With another BACKUP_DIR the next backups and updates would abort
@@ -459,7 +462,7 @@ do_restore() {
     sleep 3
     if ! systemctl is-active --quiet smbd.service; then
         log "ERROR: [1/2] smbd does not start with this backup"
-        log "ERROR: [2/2] run --restore and pick the newest one -abort"
+        log "ERROR: [2/2] run --restore with a known good backup -abort"
         exit 1
     fi
     # smbwatch is optional: its failure does not stop the project
@@ -519,6 +522,7 @@ if ! source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/smbstackenv.sh" 2>/
     exit 1
 fi
 env_keys='LOCAL_USER BACKUP_DIR'
+unset BACKUP_DIR
 # LOAD
 if [ "${1:-}" = "--restore" ]; then
     BACKUP_DIR="/etc/bak/smbstack"
@@ -556,7 +560,10 @@ if [[ "${BACKUP_DIR:-}" != "$backup_dir" ]] \
 fi
 backup_zip="${backup_dir}/smbbk_$(date +%Y%m%d_%H%M%S).zip"
 
-# Start
+# ------------------------------------------------------------------------------
+# ACTIONS
+# ------------------------------------------------------------------------------
+
 case "${1:-}" in
     --install)
         log "INFO: smbbk start..."

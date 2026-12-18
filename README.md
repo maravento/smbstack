@@ -73,7 +73,7 @@ FILE: README.md
 - Apache2 and PHP (`apache2`, `apache2-bin`, `apache2-data`, `apache2-doc`, `apache2-utils`, `libapache2-mod-php`, `php`); `smbsetup.sh --install` then reinstalls `apache2-doc`
 - `rsyslog`, `logrotate`
 - `acl`, `curl`, `openssl`, `cron`, `iproute2`, `sudo`, `systemd`, `util-linux`, `zip`, `unzip`, `python3`, `python3-yaml`, `passwd`, `libc-bin`, `diffutils` (checked by `smbsetup.sh`)
-- `inotify-tools`, `procps`, `coreutils`, `findutils`, `cron`, `util-linux`, `sed`, `grep` (checked by `tools/smbwatch.sh`)
+- `inotify-tools`, `procps`, `coreutils`, `findutils`, `systemd`, `util-linux`, `sed`, `grep` (checked by `tools/smbwatch.sh`)
 - `coreutils`, `findutils`, `grep`, `systemd`, `util-linux` (checked by `serviceswatch.sh`)
 - `zip`, `unzip`, `iproute2`, `coreutils`, `findutils`, `util-linux`, `cron`, `diffutils`, `grep` (checked by `tools/smbbk.sh`)
 - `findutils`, `coreutils`, `util-linux`, `cron`, `php-cli`, `grep` (checked by `tools/smbreport.sh`)
@@ -81,8 +81,8 @@ FILE: README.md
 ```bash
 apt-get install -y apache2 apache2-bin apache2-data apache2-doc apache2-utils \
     libapache2-mod-php php rsyslog logrotate \
-    acl openssl cron iproute2 sudo systemd util-linux sed grep inotify-tools \
-    procps coreutils findutils zip python3 python3-yaml passwd libc-bin diffutils
+    acl curl openssl cron iproute2 sudo systemd util-linux sed grep inotify-tools \
+    procps coreutils findutils zip unzip php-cli python3 python3-yaml passwd libc-bin diffutils
 apt-get install -y --reinstall apache2-doc
 ```
 
@@ -129,9 +129,11 @@ smbstack/
 │   ├── smbstackenv.sh              # shared Bash configuration reader [0644 root:root]
 │   ├── smbbk.sh                    # Configuration backup and restore for smbstack [0750 root:root]
 │   ├── smbreport.sh                # Disk usage report for the shared folder (daily cron) [0750 root:root]
+│   ├── smbreport.php               # Builds the JSON of the disk usage report, called by smbreport.sh [0644 root:root]
 │   └── smbwatch.sh                 # Shared folder size monitor (self-managed) [0750 root:root]
 │
 ├── web/                            # deployed to: /var/www/smbstack/web [0755 www-data:www-data]
+│   ├── i18n.js                     # Interface texts in English and Spanish [0644 www-data:www-data]
 │   ├── icon.svg                    # PWA / apple-touch icon [0644 www-data:www-data]
 │   ├── index.php                   # Main page (Shared / Audit / Report tabs) [0644 www-data:www-data]
 │   ├── manifest.json               # PWA manifest [0644 www-data:www-data]
@@ -303,7 +305,8 @@ sudo bash smbsetup.sh
 | `conf/smb.conf` | ⛔ not touched (user-customized) | ⛔ preserved (contains user data); see the note below |
 | `/etc/rsyslog.conf`, `/etc/logrotate.d/samba`, `/etc/logrotate.d/rsyslog`, `/lib/systemd/system/smbd.service` | ⛔ not touched | ⛔ preserved; see the note below |
 | `conf/fullaudit.conf` | ⛔ not touched (user-customized) | ✅ removed |
-| `conf/smbweb.conf` | Preserved; VirtualHost ports set to `SMB_PANEL_PORT` / Conservado; puertos de VirtualHost ajustados a `SMB_PANEL_PORT` | ✅ removed |
+| `conf/smbweb.conf` | Preserved; VirtualHost ports set to `SMB_PANEL_PORT` | ✅ removed |
+| `web/i18n.js` | ✅ overwritten | ✅ removed |
 | `web/index.php` | ✅ overwritten | ✅ removed |
 | `web/smbaudit.html` | ✅ overwritten | ✅ removed |
 | `web/smbapi.php` | ✅ overwritten | ✅ removed |
@@ -312,16 +315,17 @@ sudo bash smbsetup.sh
 | `web/manifest.json` | ✅ overwritten | ✅ removed |
 | `web/sw.js` | ✅ overwritten | ✅ removed |
 | `web/icon.svg` | ✅ overwritten | ✅ removed |
-| `tools/smbbk.sh` | ✅ overwritten | ✅ removed (its cron entry is deregistered first) |
-| `tools/smbreport.sh` | ✅ overwritten | ✅ removed (its cron entry is deregistered first) |
+| `tools/smbbk.sh` | ✅ overwritten | ✅ removed, with the project cron file |
+| `tools/smbreport.sh` | ✅ overwritten | ✅ removed, with the project cron file |
+| `tools/smbreport.php` | ✅ overwritten | ✅ removed |
 | `tools/smbwatch.sh` | ✅ overwritten | ✅ removed |
 | `smbwatch.service` | ✅ rewritten if smbwatch is installed | ✅ removed |
 | `/etc/scr/serviceswatch.sh` | ✅ overwritten | ✅ removed only if PyDHCP, Proxymon and UHM are not installed |
-| `/etc/smbstack/smbstack.env` | ⛔ preserved; adds `SMB_PANEL_PORT` if missing / conservado; añade `SMB_PANEL_PORT` si falta | ✅ removed |
+| `/etc/smbstack/smbstack.env` | ⛔ preserved; adds `SMB_PANEL_PORT` if missing | ✅ removed |
 | Logs `/var/log/smbstack.log` and `/var/log/smbwatch.log` | ⛔ preserved | ✅ removed |
 | `www-data` ACL on the user's home | ⛔ preserved | ✅ removed |
 | Shared folder (`/home/$local_user/shared/`) | ⛔ never touched | ⛔ never touched |
-| Samba accounts, except `smbguest` | ⛔ preserved | Asks which ones to remove; Enter removes none / Pregunta cuáles borrar; Enter no borra ninguna |
+| Samba accounts, except `smbguest` | ⛔ preserved | Asks which ones to remove; Enter removes none |
 | `smbguest` system user, its Samba account and its ACL on the user's home | ⛔ preserved | ⛔ preserved: the preserved `smb.conf` still uses it; see the note below |
 | APT packages (Samba, Apache, PHP and the rest of the installer list) | ✅ missing ones installed | ⛔ preserved |
 
@@ -436,16 +440,14 @@ sudo bash smbsetup.sh --status
 
 | Variable | Read by | Description | Descripción |
 |----------|---------|--------------|-------------|
-| `LOCAL_USER` | `smbbk.sh` | Non-root local user that owns the shared folder. The backups belong to `root`, so `smbbk.sh` only reads this account's `passwd` entry to record it | Usuario local sin privilegios que posee la carpeta compartida. Las copias pertenecen a `root`, así que `smbbk.sh` solo lee la entrada `passwd` de esta cuenta para registrarla |
-| `SHARED_NAME` | `smbshared.php` | Share name as the SMB clients see it | Nombre del recurso tal como lo ven los clientes SMB |
-| `SHARED_PATH` | `smbwatch.sh`, `smbreport.sh`, `smbshared.php` | Absolute path of the shared folder | Ruta absoluta de la carpeta compartida |
-| `SMB_NET` | `smbsetup.sh` | LAN subnet in CIDR form allowed to reach the share | Subred LAN en formato CIDR autorizada a acceder al recurso |
-| `SMB_IFACE` | `smbsetup.sh` | Interface Samba binds to | Interfaz a la que se enlaza Samba |
-| `SERVER_IP` | `smbsetup.sh`, `smbapi.php` | Server's own IPv4 on that interface. `smbapi.php` accepts it as an allowed CORS origin | IPv4 del servidor en esa interfaz. `smbapi.php` la acepta como origen CORS permitido |
+| `LOCAL_USER` | `smbsetup.sh`, `smbbk.sh` | Non-root local user that owns the shared folder. The backups belong to `root`, so `smbbk.sh` only reads this account's `passwd` entry to record it | Usuario local sin privilegios que posee la carpeta compartida. Las copias pertenecen a `root`, así que `smbbk.sh` solo lee la entrada `passwd` de esta cuenta para registrarla |
+| `SHARED_NAME` | `smbsetup.sh`, `smbshared.php` | Share name as the SMB clients see it | Nombre del recurso tal como lo ven los clientes SMB |
+| `SHARED_PATH` | `smbsetup.sh`, `smbbk.sh`, `smbwatch.sh`, `smbreport.sh`, `smbshared.php` | Absolute path of the shared folder | Ruta absoluta de la carpeta compartida |
+| `SMB_IFACE` | `smbsetup.sh`, `smbbk.sh` | Interface Samba binds to | Interfaz a la que se enlaza Samba |
+| `SERVER_IP` | `smbsetup.sh`, `smbbk.sh`, `smbapi.php` | Server's own IPv4 on that interface. `smbapi.php` accepts it as an allowed CORS origin | IPv4 del servidor en esa interfaz. `smbapi.php` la acepta como origen CORS permitido |
 | `SMB_PANEL_PORT` | `smbsetup.sh` | Web panel port, default `3092`, written without asking. To change it, edit this value and run `smbsetup.sh --update` | Puerto del panel web, por defecto `3092`, escrito sin preguntar. Para cambiarlo, edite este valor y ejecute `smbsetup.sh --update` |
-| `SMBNAME` | `smbsetup.sh` | Samba account used for the share | Cuenta de Samba utilizada para el recurso |
 | `SMBREPORT_TOP_ROWS`, `SMBREPORT_TOP_FILES` | `smbreport.sh` | Report ranking limits. Defaults: `30` rows and `50` files, written automatically without questions. Positive integers without leading zeros. Changing these defaults is not recommended. | Límites de los listados del informe. Valores iniciales: `30` filas y `50` archivos, escritos automáticamente sin preguntas. Enteros positivos sin ceros iniciales. No se recomienda modificarlos. |
-| `MAX_LOG_LINES` | `smbapi.php`, `smbaudit-diagnostic.php` | Maximum audit records returned by `smbapi.php` per request; default `50000`. It reads the current log and then up to seven `.gz` rotations until the limit is reached. The CLI diagnostic uses the same value for the current log. The audit viewer's own request uses a fixed limit in its JavaScript, so raising this does not change what the UI asks for | Máximo de registros de auditoría devueltos por `smbapi.php` por petición; valor predeterminado `50000`. Lee el log vigente y después hasta siete rotaciones `.gz` hasta alcanzar el límite. El diagnóstico CLI usa el mismo valor para el log vigente. La petición del visor usa un límite fijo en su JavaScript, así que subir esta clave no cambia lo que pide la interfaz |
+| `MAX_LOG_LINES` | `smbapi.php`, `smbaudit-diagnostic.php` | Maximum audit records returned by `smbapi.php` per request; default `50000`. It reads the current log, then the previous one and up to six `.gz` rotations until the limit is reached. The CLI diagnostic uses the same value for the current log. The audit viewer's own request uses a fixed limit in its JavaScript, so raising this does not change what the UI asks for | Máximo de registros de auditoría devueltos por `smbapi.php` por petición; valor predeterminado `50000`. Lee el log vigente, después el anterior y hasta seis rotaciones `.gz` hasta alcanzar el límite. El diagnóstico CLI usa el mismo valor para el log vigente. La petición del visor usa un límite fijo en su JavaScript, así que subir esta clave no cambia lo que pide la interfaz |
 | `TRUSTED_PROXIES` | `smbshared.php` | IPv4 addresses, comma-separated, whose `REMOTE_ADDR` is trusted to carry the real client IP in a header; default `127.0.0.1` | Direcciones IPv4 separadas por comas cuyo `REMOTE_ADDR` se considera fiable para traer la IP real del cliente en un encabezado; valor predeterminado `127.0.0.1` |
 
 #### Trusted proxies
@@ -453,10 +455,10 @@ sudo bash smbsetup.sh --status
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <code>smbstack.env</code> sets <code>TRUSTED_PROXIES=&quot;127.0.0.1&quot;</code> by default.<br><br>This setting tells <code>web/smbshared.php</code> that, for requests arriving from <code>localhost</code>, it must use the <code>CF-Connecting-IP</code> or <code>X-Forwarded-For</code> header, when present, instead of <code>REMOTE_ADDR</code>. This way the loopback connection of a local tunnel is not recorded as the client address in the audit log.<br><br>The setting has no effect on direct access from the LAN.
+      <code>smbstack.env</code> sets <code>TRUSTED_PROXIES=127.0.0.1</code> by default.<br><br>This setting tells <code>web/smbshared.php</code> that, for requests arriving from <code>localhost</code>, it must use the <code>CF-Connecting-IP</code> or <code>X-Forwarded-For</code> header, when present, instead of <code>REMOTE_ADDR</code>. This way the loopback connection of a local tunnel is not recorded as the client address in the audit log.<br><br>The setting has no effect on direct access from the LAN.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <code>smbstack.env</code> establece <code>TRUSTED_PROXIES=&quot;127.0.0.1&quot;</code> por defecto.<br><br>Esta configuración indica a <code>web/smbshared.php</code> que, para las solicitudes que llegan desde <code>localhost</code>, utilice el encabezado <code>CF-Connecting-IP</code> o <code>X-Forwarded-For</code>, cuando esté presente, en lugar de <code>REMOTE_ADDR</code>. De esta forma, la conexión loopback de un túnel local no se registra como la dirección del cliente en el registro de auditoría.<br><br>La configuración no tiene efecto sobre el acceso directo desde la LAN.
+      <code>smbstack.env</code> establece <code>TRUSTED_PROXIES=127.0.0.1</code> por defecto.<br><br>Esta configuración indica a <code>web/smbshared.php</code> que, para las solicitudes que llegan desde <code>localhost</code>, utilice el encabezado <code>CF-Connecting-IP</code> o <code>X-Forwarded-For</code>, cuando esté presente, en lugar de <code>REMOTE_ADDR</code>. De esta forma, la conexión loopback de un túnel local no se registra como la dirección del cliente en el registro de auditoría.<br><br>La configuración no tiene efecto sobre el acceso directo desde la LAN.
     </td>
   </tr>
 </table>
@@ -860,7 +862,7 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 </table>
 
 ```text
-2026-10-17 12:00:00 INFO: Stopping smbwatch...
+2026-10-17 12:00:00 INFO: smbwatch.service stopped
 2026-10-17 12:00:00 INFO: SMBwatch status...
 ```
 
@@ -905,7 +907,7 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 | **Not restored**. Samba accounts and passwords, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, and the Samba and rsyslog log rotation. The current disk usage report is kept. Files that exist now and are not in the backup are kept. | **No se restaura**. Las cuentas y contraseñas de Samba, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, y la rotación de registros de Samba y rsyslog. Se conserva el informe de uso de disco actual. Los archivos que existen hoy y no están en la copia se conservan. |
 | **smbwatch**. If the backup includes it, it is enabled and started, even if it was uninstalled later. If the backup does not include it, an installed `smbwatch` stays stopped and a warning asks you to run its `--install`. | **smbwatch**. Si la copia lo incluye, se activa y se inicia, aunque se haya desinstalado después. Si la copia no lo incluye, el `smbwatch` instalado queda detenido y un aviso pide ejecutar su `--install`. |
 | **Refused**. A damaged backup, one with unexpected files, one whose `smbstack.env` is invalid or has another `BACKUP_DIR`, one with an invalid `smb.conf`, or one whose user, shared folder or LAN IP does not exist on this server. | **Se rechaza**. Una copia dañada, una con archivos inesperados, una cuyo `smbstack.env` es inválido o tiene otro `BACKUP_DIR`, una con un `smb.conf` inválido, o una cuyo usuario, carpeta compartida o IP LAN no existe en este servidor. |
-| **Interruption**. Samba restarts, so open files are disconnected for a few seconds. If the restore fails, the message says what to do: repeat it, or choose the newest backup. After a failed restore the chosen backup is kept, so there can be more than three until the next backup or restore that ends well. | **Interrupción**. Samba se reinicia, así que los archivos abiertos se desconectan unos segundos. Si la restauración falla, el mensaje indica qué hacer: repetirla o elegir la copia más nueva. Tras una restauración fallida se conserva la copia elegida; puede haber más de tres hasta el siguiente respaldo o restauración que termine bien. |
+| **Interruption**. Samba restarts, so open files are disconnected for a few seconds. If the restore fails, the message says what to do: repeat it, or choose a known good backup. After a failed restore the chosen backup is kept, so there can be more than three until the next backup or restore that ends well. | **Interrupción**. Samba se reinicia, así que los archivos abiertos se desconectan unos segundos. Si la restauración falla, el mensaje indica qué hacer: repetirla o elegir una copia que haya funcionado. Tras una restauración fallida se conserva la copia elegida; puede haber más de tres hasta el siguiente respaldo o restauración que termine bien. |
 | **After a failed update**. A failed `smbsetup.sh --update` leaves the project cron file paused. `--restore` activates it again and starts Apache. Choose a backup made before the failure: one made during the pause does not include the cron file. `--restore` does not run while `smbsetup.sh` is running. | **Después de una actualización fallida**. Un `smbsetup.sh --update` fallido deja en pausa el archivo cron del proyecto. `--restore` lo activa de nuevo e inicia Apache. Elija una copia anterior al fallo: una hecha durante la pausa no incluye el archivo cron. `--restore` no se ejecuta mientras `smbsetup.sh` esté en marcha. |
 
 #### Backup types
@@ -919,8 +921,8 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 
 | Type | Description | Descripción |
 |---|---|---|
-| Project backup / Respaldo de proyecto | It is a copy of SMBstack's configuration intended for the administrator. It is stored in `/etc/bak/smbstack`, includes a timestamp in its name and up to three copies are kept.<br><br>Only `smbbk.sh` creates project backups. `smbsetup.sh --update` runs `smbbk.sh` before overwriting the application code, instead of keeping a copy of its own. | Es una copia de la configuración de SMBstack destinada al administrador. Se almacena en `/etc/bak/smbstack`, incluye una marca de tiempo en el nombre y se conservan hasta tres copias.<br><br>Solo `smbbk.sh` genera respaldos de proyecto. `smbsetup.sh --update` ejecuta `smbbk.sh` antes de sobrescribir el código de la aplicación, en lugar de mantener una copia propia. |
-| Routine-operation backup / Respaldo de operación rutinaria | It is the copy a script takes of one specific file right before modifying it, to allow the change to be undone. It is stored next to the original file with the `.bak` suffix, and only one copy is kept, overwritten on every run.<br><br>Some examples are `smb.conf.bak`, `rsyslog.conf.bak` and `smbd.service.bak`. | Es una copia que un script realiza de un archivo concreto justo antes de modificarlo, para permitir deshacer el cambio. Se almacena junto al archivo original con el sufijo `.bak` y solo se conserva una copia, que se sobrescribe en cada ejecución.<br><br>Algunos ejemplos son `smb.conf.bak`, `rsyslog.conf.bak` y `smbd.service.bak`. |
+| Project backup | It is a copy of SMBstack's configuration intended for the administrator. It is stored in `/etc/bak/smbstack`, includes a timestamp in its name and up to three copies are kept.<br><br>Only `smbbk.sh` creates project backups. `smbsetup.sh --update` runs `smbbk.sh` before overwriting the application code, instead of keeping a copy of its own. | Es una copia de la configuración de SMBstack destinada al administrador. Se almacena en `/etc/bak/smbstack`, incluye una marca de tiempo en el nombre y se conservan hasta tres copias.<br><br>Solo `smbbk.sh` genera respaldos de proyecto. `smbsetup.sh --update` ejecuta `smbbk.sh` antes de sobrescribir el código de la aplicación, en lugar de mantener una copia propia. |
+| Routine-operation backup | It is the copy a script takes of one specific file right before modifying it, to allow the change to be undone. It is stored next to the original file with the `.bak` suffix, and only one copy is kept, overwritten on every run.<br><br>Some examples are `smb.conf.bak`, `rsyslog.conf.bak` and `smbd.service.bak`. | Es una copia que un script realiza de un archivo concreto justo antes de modificarlo, para permitir deshacer el cambio. Se almacena junto al archivo original con el sufijo `.bak` y solo se conserva una copia, que se sobrescribe en cada ejecución.<br><br>Algunos ejemplos son `smb.conf.bak`, `rsyslog.conf.bak` y `smbd.service.bak`. |
 
 ### Project logs
 
@@ -1017,7 +1019,7 @@ EOF
       The audit view is one of the three tabs of the web panel. It is accessed through <code>http://localhost:3092/?tab=audit</code>.<br><br>The audit view reads <code>/var/log/samba/log.audit</code> and its rotated files. <code>smbapi.php</code> returns the records as JSON. The maximum number returned per request is set by <code>MAX_LOG_LINES</code> in <code>smbstack.env</code>.<br><br>Date, IP, action and text filters are applied in the browser to the records already received. You can view the results in pages of 50, 100, 200 or 500 records.<br><br>The <strong>Export PDF</strong> button opens the browser's print window with three columns: date and time, IP and file. You can save or print the document there; the server does not generate the PDF.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      La vista de auditoría es una de las tres pestañas del panel web. Se accede mediante <code>http://localhost:3092/?tab=audit</code>.<br><br>La vista consulta <code>/var/log/samba/log.audit</code> y sus archivos rotados. <code>smbapi.php</code> lee los registros y los entrega en formato JSON. El máximo por petición se configura con <code>MAX_LOG_LINES</code> en <code>smbstack.env</code>.<br><br>Los filtros de fecha, IP, acción y texto se aplican en el navegador a los registros recibidos. Puedes ver los resultados en páginas de 50, 100, 200 o 500 registros.<br><br>El botón <strong>Export PDF</strong> abre la ventana de impresión del navegador con tres columnas: fecha y hora, IP y archivo. Desde allí puedes guardar o imprimir el documento; el servidor no genera el PDF.
+      La vista de auditoría es una de las tres pestañas del panel web. Se accede mediante <code>http://localhost:3092/?tab=audit</code>.<br><br>La vista consulta <code>/var/log/samba/log.audit</code> y sus archivos rotados. <code>smbapi.php</code> lee los registros y los entrega en formato JSON. El máximo por petición se configura con <code>MAX_LOG_LINES</code> en <code>smbstack.env</code>.<br><br>Los filtros de fecha, IP, acción y texto se aplican en el navegador a los registros recibidos. Puedes ver los resultados en páginas de 50, 100, 200 o 500 registros.<br><br>El botón <strong>Exportar PDF</strong> abre la ventana de impresión del navegador con tres columnas: fecha y hora, IP y archivo. Desde allí puedes guardar o imprimir el documento; el servidor no genera el PDF.
     </td>
   </tr>
 </table>
@@ -1031,10 +1033,10 @@ EOF
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      The web panel is an Apache VirtualHost listening on port <code>3092</code>. It is accessed through <code>http://localhost:3092/</code> and has three tabs: <strong>Shared</strong>, <strong>Audit</strong> and <strong>Report</strong>. Each tab corresponds to a separate page, which <code>index.php</code> loads inside a frame.<br><br>The <strong>Shared</strong> tab displays the contents of the shared folder. From there a document can be opened, downloaded or moved to the recycle bin.<br><br>The root of the shared folder is read-only: you cannot upload files, create folders or delete items there. These actions are available inside subfolders.<br><br>Apache runs the panel as the <code>www-data</code> user, which receives read and write permissions on the shared folder through an ACL set during the installation.<br><br>The light and dark themes are selected from the top bar. The selection is stored in the browser and applied to the three tabs.
+      The web panel is an Apache VirtualHost listening on port <code>3092</code>. It is accessed through <code>http://localhost:3092/</code> and has three tabs: <strong>Shared</strong>, <strong>Audit</strong> and <strong>Report</strong>. Each tab corresponds to a separate page, which <code>index.php</code> loads inside a frame.<br><br>The <strong>Shared</strong> tab displays the contents of the shared folder. From there a document can be opened, downloaded or moved to the recycle bin.<br><br>The root of the shared folder is read-only: you cannot upload files, create folders or delete items there. These actions are available inside subfolders.<br><br>Apache runs the panel as the <code>www-data</code> user, which receives read and write permissions on the shared folder through an ACL set during the installation.<br><br>The light and dark themes are selected from the top bar. The selection is stored in the browser and applied to the three tabs.<br><br>The interface is shown in Spanish when the browser's main language is Spanish, and in English otherwise. There is no manual selector.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      El panel web es un VirtualHost de Apache que escucha en el puerto <code>3092</code>. Se accede mediante <code>http://localhost:3092/</code> y tiene tres pestañas: <strong>Shared</strong>, <strong>Audit</strong> y <strong>Report</strong>. Cada pestaña corresponde a una página independiente, que <code>index.php</code> carga dentro de un marco.<br><br>La pestaña <strong>Shared</strong> muestra el contenido de la carpeta compartida. Desde allí se puede abrir un documento, descargarlo o moverlo a la papelera de reciclaje.<br><br>La raíz de la carpeta compartida es de solo lectura: desde allí no puedes subir archivos, crear carpetas ni eliminar elementos. Estas acciones están disponibles dentro de las subcarpetas.<br><br>Apache ejecuta el panel como el usuario <code>www-data</code>, que recibe permisos de lectura y escritura sobre la carpeta compartida mediante una ACL establecida durante la instalación.<br><br>Los temas claro y oscuro se seleccionan desde la barra superior. La selección se guarda en el navegador y se aplica a las tres pestañas.
+      El panel web es un VirtualHost de Apache que escucha en el puerto <code>3092</code>. Se accede mediante <code>http://localhost:3092/</code> y tiene tres pestañas: <strong>Compartido</strong>, <strong>Auditoría</strong> e <strong>Informe</strong>. Cada pestaña corresponde a una página independiente, que <code>index.php</code> carga dentro de un marco.<br><br>La pestaña <strong>Compartido</strong> muestra el contenido de la carpeta compartida. Desde allí se puede abrir un documento, descargarlo o moverlo a la papelera de reciclaje.<br><br>La raíz de la carpeta compartida es de solo lectura: desde allí no puedes subir archivos, crear carpetas ni eliminar elementos. Estas acciones están disponibles dentro de las subcarpetas.<br><br>Apache ejecuta el panel como el usuario <code>www-data</code>, que recibe permisos de lectura y escritura sobre la carpeta compartida mediante una ACL establecida durante la instalación.<br><br>Los temas claro y oscuro se seleccionan desde la barra superior. La selección se guarda en el navegador y se aplica a las tres pestañas.<br><br>La interfaz se muestra en español cuando el idioma principal del navegador es español, y en inglés en los demás casos. No hay selector manual.
     </td>
   </tr>
 </table>
@@ -1047,7 +1049,7 @@ EOF
       <ul> <li>Inside a subfolder, the toolbar allows uploading one or more files, creating folders and reloading the view. Each operation is recorded in the audit log together with the client's IP address.</li> <li>Images and PDF files open in a modal through the <strong>Preview</strong> button, without being downloaded. For the remaining file types, the <strong>View</strong> button is kept, which opens the file in a new tab.</li> <li>Use the file selector to upload files, or drop files and folders on the upload panel. Folder uploads preserve the folder structure, including empty folders, and keep existing files. A progress bar reports the state of the transfer.</li> <li>Each folder upload uses one request. PHP limits the size of each file (<code>upload_max_filesize</code>), the total request size (<code>post_max_size</code>) and the number of files per request (<code>max_file_uploads</code>). The standard PHP configuration ships with <code>2M</code> per file, <code>8M</code> per request and 20 files per request. The effective limits depend on the server configuration. See Upload Limits.</li> <li>The panel can be installed as a Progressive Web App (PWA) on Chrome, Edge and Safari. Offline, only the app shell is available; access to files requires a connection. Firefox Desktop does not offer the installation option, so the panel works there as a regular web page.</li> </ul>
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <ul> <li>Dentro de una subcarpeta, la barra de herramientas permite subir uno o varios archivos, crear carpetas y recargar la vista. Cada operación queda registrada en el registro de auditoría junto con la IP del cliente.</li> <li>Las imágenes y los archivos PDF se abren en un modal mediante el botón <strong>Preview</strong>, sin descargarlos. Para los demás tipos de archivo se mantiene el botón <strong>View</strong>, que abre el archivo en una pestaña nueva.</li> <li>Usa el selector para subir archivos o suelta archivos y carpetas sobre el panel de subida. La subida conserva la estructura, incluidas las carpetas vacías, y respeta los archivos existentes. Una barra de progreso informa del estado de la transferencia.</li> <li>Cada subida de carpeta usa una sola petición. PHP limita el tamaño de cada archivo (<code>upload_max_filesize</code>), el tamaño total de la petición (<code>post_max_size</code>) y la cantidad de archivos por petición (<code>max_file_uploads</code>). La configuración estándar de PHP establece <code>2M</code> por archivo, <code>8M</code> por petición y 20 archivos por petición. Los límites efectivos dependen de la configuración del servidor. Consulta Upload Limits.</li> <li>Puedes instalar el panel como aplicación web progresiva (PWA) en Chrome, Edge y Safari. Sin conexión solo queda disponible la estructura de la aplicación; para acceder a los archivos se necesita conexión. Firefox para escritorio no ofrece la opción de instalación, por lo que el panel funciona allí como una página web normal.</li> </ul>
+      <ul> <li>Dentro de una subcarpeta, la barra de herramientas permite subir uno o varios archivos, crear carpetas y recargar la vista. Cada operación queda registrada en el registro de auditoría junto con la IP del cliente.</li> <li>Las imágenes y los archivos PDF se abren en un modal mediante el botón <strong>Vista previa</strong>, sin descargarlos. Para los demás tipos de archivo se mantiene el botón <strong>Ver</strong>, que abre el archivo en una pestaña nueva.</li> <li>Usa el selector para subir archivos o suelta archivos y carpetas sobre el panel de subida. La subida conserva la estructura, incluidas las carpetas vacías, y respeta los archivos existentes. Una barra de progreso informa del estado de la transferencia.</li> <li>Cada subida de carpeta usa una sola petición. PHP limita el tamaño de cada archivo (<code>upload_max_filesize</code>), el tamaño total de la petición (<code>post_max_size</code>) y la cantidad de archivos por petición (<code>max_file_uploads</code>). La configuración estándar de PHP establece <code>2M</code> por archivo, <code>8M</code> por petición y 20 archivos por petición. Los límites efectivos dependen de la configuración del servidor. Consulta Upload Limits.</li> <li>Puedes instalar el panel como aplicación web progresiva (PWA) en Chrome, Edge y Safari. Sin conexión solo queda disponible la estructura de la aplicación; para acceder a los archivos se necesita conexión. Firefox para escritorio no ofrece la opción de instalación, por lo que el panel funciona allí como una página web normal.</li> </ul>
     </td>
   </tr>
 </table>
@@ -1067,7 +1069,7 @@ EOF
   </tr>
 </table>
 
-| Value / Valor | Description | Descripción |
+| Value | Description | Descripción |
 |---:|---|---|
 | 32 MiB | Maximum size of each file. | Tamaño máximo de cada archivo. |
 | 64 MiB | Maximum size of the entire request, including all files and form data. Use a value greater than the per-file limit. | Tamaño máximo de toda la petición, incluidos los archivos y los datos del formulario. Usa un valor mayor que el límite por archivo. |
@@ -1105,7 +1107,7 @@ sudo apache2ctl configtest && sudo systemctl reload apache2
   </tr>
 </table>
 
-| Button / Botón | Description | Descripción |
+| Button | Description | Descripción |
 |---|---|---|
 | `Download` | Click the button in the row of the file you want to download. | Pulsa el botón en la fila del archivo que quieres descargar. |
 | `Download Selected` | Mark the checkbox next to each file and click the button. Each selected file downloads separately. | Marca la casilla junto a cada archivo y pulsa el botón. Los archivos seleccionados se descargan uno a uno. |
@@ -1119,10 +1121,10 @@ sudo apache2ctl configtest && sudo systemctl reload apache2
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      The report view is the third tab of the web panel. It is accessed through <code>http://localhost:3092/?tab=report</code>.<br><br>It contains three tables: the thirty extensions with the largest total size, the thirty folders with the largest total size, and the fifty largest files, with their full path. The extensions table includes the file count, the average size and the share they represent of the total.<br><br><code>tools/smbreport.sh</code> walks the shared folder as <code>root</code> and saves the results in a JSON file. Cron runs the script daily at 03:00. Because the walk can take several minutes and use the disk while SMB clients are working, it is scheduled outside working hours.<br><br>The view requests the data from <code>smbapi.php</code>; it does not scan the disk. Until <code>smbreport.sh</code> completes its first scan, the tab reports that no report is available.<br><br>The report excludes the recycle bin, so its files do not appear in the tables. The JSON file is also unavailable over HTTP: it does sit inside Apache's web root, but <code>smbweb.conf</code> denies it with a <code>&amp;lt;Files smbreport.json&amp;gt;</code> block, so only <code>smbapi.php</code> reads it directly from disk.
+      The report view is the third tab of the web panel. It is accessed through <code>http://localhost:3092/?tab=report</code>.<br><br>It contains three tables: the thirty extensions with the largest total size, the thirty folders whose own files take the most space (files in a subfolder count only for that subfolder), and the fifty largest files, with their full path. The extensions table includes the file count, the average size and the share they represent of the total.<br><br><code>tools/smbreport.sh</code> walks the shared folder as <code>root</code> and saves the results in a JSON file. Cron runs the script daily at 03:00. Because the walk can take several minutes and use the disk while SMB clients are working, it is scheduled outside working hours.<br><br>The view requests the data from <code>smbapi.php</code>; it does not scan the disk. Until <code>smbreport.sh</code> completes its first scan, the tab reports that no report is available.<br><br>The report excludes the recycle bin, so its files do not appear in the tables. The JSON file is also unavailable over HTTP: it does sit inside Apache's web root, but <code>smbweb.conf</code> denies it with a <code>&lt;Files smbreport.json&gt;</code> block, so only <code>smbapi.php</code> reads it directly from disk.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      La vista de informe es la tercera pestaña del panel web. Se accede mediante <code>http://localhost:3092/?tab=report</code>.<br><br>Contiene tres tablas: las treinta extensiones con mayor tamaño total, las treinta carpetas con mayor tamaño total y los cincuenta archivos más grandes, con su ruta completa. La tabla de extensiones incluye el número de archivos, el tamaño promedio y la proporción que representan sobre el total.<br><br><code>tools/smbreport.sh</code> recorre la carpeta compartida como <code>root</code> y guarda los resultados en un archivo JSON. Cron ejecuta el script cada día a las 03:00. Como el recorrido puede tardar varios minutos y usar el disco mientras trabajan los clientes SMB, se programa fuera del horario laboral.<br><br>La vista solicita los datos a <code>smbapi.php</code>; no recorre el disco. Hasta que <code>smbreport.sh</code> complete el primer recorrido, la pestaña indicará que aún no hay un informe disponible.<br><br>El informe no incluye la papelera, por lo que sus archivos no aparecen en las tablas. El archivo JSON tampoco está disponible por HTTP: sí reside dentro de la raíz web de Apache, pero <code>smbweb.conf</code> lo deniega con un bloque <code>&amp;lt;Files smbreport.json&amp;gt;</code>, así que solo <code>smbapi.php</code> lo lee directamente del disco.
+      La vista de informe es la tercera pestaña del panel web. Se accede mediante <code>http://localhost:3092/?tab=report</code>.<br><br>Contiene tres tablas: las treinta extensiones con mayor tamaño total, las treinta carpetas cuyos archivos propios ocupan más espacio (los archivos de una subcarpeta cuentan solo para esa subcarpeta) y los cincuenta archivos más grandes, con su ruta completa. La tabla de extensiones incluye el número de archivos, el tamaño promedio y la proporción que representan sobre el total.<br><br><code>tools/smbreport.sh</code> recorre la carpeta compartida como <code>root</code> y guarda los resultados en un archivo JSON. Cron ejecuta el script cada día a las 03:00. Como el recorrido puede tardar varios minutos y usar el disco mientras trabajan los clientes SMB, se programa fuera del horario laboral.<br><br>La vista solicita los datos a <code>smbapi.php</code>; no recorre el disco. Hasta que <code>smbreport.sh</code> complete el primer recorrido, la pestaña indicará que aún no hay un informe disponible.<br><br>El informe no incluye la papelera, por lo que sus archivos no aparecen en las tablas. El archivo JSON tampoco está disponible por HTTP: sí reside dentro de la raíz web de Apache, pero <code>smbweb.conf</code> lo deniega con un bloque <code>&lt;Files smbreport.json&gt;</code>, así que solo <code>smbapi.php</code> lo lee directamente del disco.
     </td>
   </tr>
 </table>
