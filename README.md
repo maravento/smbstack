@@ -256,10 +256,10 @@ sudo bash smbsetup.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      Only interfaces with an UP link and global IPv4 are candidates. With none, abort; with one, select LAN automatically; with several, ask for LAN and omit the others. A caller can provide <code>SMBSTACK_IFACE</code>; validate it against the candidates and reuse it without asking for the interface. With several LAN IPv4 addresses, ask which to use, including when the interface was supplied by a caller. Save the selected address in <code>SERVER_IP</code>. Derive the network and mask from the selected address and its actual prefix. The installer does not configure network interfaces.
+      Only interfaces with an UP link and global IPv4 are candidates. With none, abort; with one, select LAN automatically; with several, ask for LAN and omit the others. A caller can provide <code>SMBSTACK_IFACE</code>; validate it against the candidates and reuse it without asking for the interface. With several LAN IPv4 addresses, ask which to use, including when the interface was supplied by a caller. Save the selected address in <code>SERVER_IP</code>. Derive the network and mask from the selected address and its actual prefix. When no caller provides the LAN, the installer asks whether to keep a static IPv4. If the answer is no, or the IPv4 is dynamic, it asks for a static IPv4 and mask and saves them in the system network configuration.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      Solo son candidatas las interfaces con enlace UP e IPv4 global. Sin candidatas, aborta; con una, selecciona LAN automáticamente; con varias, pregunta LAN y omite las demás. Otro instalador puede proporcionar <code>SMBSTACK_IFACE</code>; se valida contra las candidatas y se reutiliza sin preguntar la interfaz. Con varias IPv4 en LAN, pregunta cuál utilizar, incluso si otro instalador proporcionó la interfaz. Guarda la dirección elegida en <code>SERVER_IP</code>. Calcula red y máscara desde la dirección seleccionada y su prefijo real. El instalador no configura las interfaces de red.
+      Solo son candidatas las interfaces con enlace UP e IPv4 global. Sin candidatas, aborta; con una, selecciona LAN automáticamente; con varias, pregunta LAN y omite las demás. Otro instalador puede proporcionar <code>SMBSTACK_IFACE</code>; se valida contra las candidatas y se reutiliza sin preguntar la interfaz. Con varias IPv4 en LAN, pregunta cuál utilizar, incluso si otro instalador proporcionó la interfaz. Guarda la dirección elegida en <code>SERVER_IP</code>. Calcula red y máscara desde la dirección seleccionada y su prefijo real. Si ningún instalador proporciona la LAN, pregunta si se conserva la IPv4 estática. Si la respuesta es no, o la IPv4 es dinámica, pide una IPv4 estática y su máscara y las guarda en la configuración de red del sistema.
     </td>
   </tr>
 </table>
@@ -304,20 +304,25 @@ sudo bash smbsetup.sh
 |------|-----------|---------------|
 | `conf/smb.conf` | ⛔ not touched (user-customized) | ⛔ preserved (contains user data); see the note below |
 | `/etc/rsyslog.conf`, `/etc/logrotate.d/samba`, `/etc/logrotate.d/rsyslog`, `/lib/systemd/system/smbd.service` | ⛔ not touched | ⛔ preserved; see the note below |
+| `/etc/logrotate.d/apache2` | ✅ overwritten | ⛔ preserved |
+| `/etc/php/*/apache2/conf.d/99-project-php-hardening.ini` (sets `file_uploads = Off` for every Apache site; only the SMBStack panel enables uploads) | ⛔ not touched | ⛔ preserved |
 | `conf/fullaudit.conf` | ⛔ not touched (user-customized) | ✅ removed |
 | `conf/smbweb.conf` | Preserved; VirtualHost ports set to `SMB_PANEL_PORT` | ✅ removed |
+| `acl/commonveto.txt` | ⛔ content not touched; owner and mode repaired | ✅ removed |
 | `web/i18n.js` | ✅ overwritten | ✅ removed |
 | `web/index.php` | ✅ overwritten | ✅ removed |
 | `web/smbaudit.html` | ✅ overwritten | ✅ removed |
 | `web/smbapi.php` | ✅ overwritten | ✅ removed |
 | `web/smbaudit-diagnostic.php` | ✅ overwritten | ✅ removed |
 | `web/smbshared.php` | ✅ overwritten | ✅ removed |
+| `web/smbreport.html` | ✅ overwritten | ✅ removed |
 | `web/manifest.json` | ✅ overwritten | ✅ removed |
 | `web/sw.js` | ✅ overwritten | ✅ removed |
 | `web/icon.svg` | ✅ overwritten | ✅ removed |
 | `tools/smbbk.sh` | ✅ overwritten | ✅ removed, with the project cron file |
 | `tools/smbreport.sh` | ✅ overwritten | ✅ removed, with the project cron file |
 | `tools/smbreport.php` | ✅ overwritten | ✅ removed |
+| `tools/smbstackenv.sh` | ✅ overwritten | ✅ removed |
 | `tools/smbwatch.sh` | ✅ overwritten | ✅ removed |
 | `smbwatch.service` | ✅ rewritten if smbwatch is installed | ✅ removed |
 | `/etc/scr/serviceswatch.sh` | ✅ overwritten | ✅ removed only if PyDHCP, Proxymon and UHM are not installed |
@@ -626,16 +631,16 @@ recycle:noversions = *.dat,*.ini
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      The installer registers a weekly cron job, run as <code>root</code>, that removes recycled files older than 7 days:
+      The installer registers a weekly cron job, run as <code>root</code>, that removes recycled files older than 7 days. For files deleted from the web panel, the date folder also counts: today's and those of the previous 7 days are kept:
     </td>
     <td style="width: 50%; vertical-align: top;">
-      El instalador registra una tarea cron semanal, ejecutada como <code>root</code>, que elimina los archivos reciclados con más de 7 días de antigüedad:
+      El instalador registra una tarea cron semanal, ejecutada como <code>root</code>, que elimina los archivos reciclados con más de 7 días de antigüedad. Para lo borrado desde el panel web también cuenta la carpeta con fecha: se conservan la de hoy y las de los 7 días anteriores:
     </td>
   </tr>
 </table>
 
 ```bash
-@weekly root find "/home/$local_user/shared/.recycle/" -depth -mindepth 2 -mtime +6 -delete >/dev/null 2>&1
+@weekly root LC_ALL=C find "/home/$local_user/shared/.recycle/" -depth -mindepth 2 -regextype posix-extended -mtime +6 ! -regex ".*/\.recycle/www-data/($(for day_count in {0..7}; do date -d "12:00 $day_count days ago" +\%Y\%m\%d; done | paste -sd "|"))(/.*)?" -delete >/dev/null 2>&1
 ```
 
 <table width="100%">
@@ -834,10 +839,10 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <code>--start</code> on a host where <code>--install</code> was never run reports every missing key and then aborts. It collects all the failures first, so one pass is enough to fix them:
+      <code>--start</code> on a host where <code>--install</code> was never run asks to run it first and aborts. If the service exists but its keys are missing from <code>smbstack.env</code>, the watcher reports every missing key and then aborts. It collects all the failures first, so one pass is enough to fix them:
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <code>--start</code> en un host donde nunca se ejecutó <code>--install</code> informa cada clave que falta y luego aborta. Recoge todos los fallos primero, así una sola pasada basta para corregirlos:
+      <code>--start</code> en un host donde nunca se ejecutó <code>--install</code> pide ejecutarlo primero y aborta. Si el servicio existe pero faltan sus claves en <code>smbstack.env</code>, el vigilante informa cada clave que falta y luego aborta. Recoge todos los fallos primero, así una sola pasada basta para corregirlos:
     </td>
   </tr>
 </table>
@@ -922,7 +927,7 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 | Type | Description | Descripción |
 |---|---|---|
 | Project backup | It is a copy of SMBstack's configuration intended for the administrator. It is stored in `/etc/bak/smbstack`, includes a timestamp in its name and up to three copies are kept.<br><br>Only `smbbk.sh` creates project backups. `smbsetup.sh --update` runs `smbbk.sh` before overwriting the application code, instead of keeping a copy of its own. | Es una copia de la configuración de SMBstack destinada al administrador. Se almacena en `/etc/bak/smbstack`, incluye una marca de tiempo en el nombre y se conservan hasta tres copias.<br><br>Solo `smbbk.sh` genera respaldos de proyecto. `smbsetup.sh --update` ejecuta `smbbk.sh` antes de sobrescribir el código de la aplicación, en lugar de mantener una copia propia. |
-| Routine-operation backup | It is the copy a script takes of one specific file right before modifying it, to allow the change to be undone. It is stored next to the original file with the `.bak` suffix, and only one copy is kept, overwritten on every run.<br><br>Some examples are `smb.conf.bak`, `rsyslog.conf.bak` and `smbd.service.bak`. | Es una copia que un script realiza de un archivo concreto justo antes de modificarlo, para permitir deshacer el cambio. Se almacena junto al archivo original con el sufijo `.bak` y solo se conserva una copia, que se sobrescribe en cada ejecución.<br><br>Algunos ejemplos son `smb.conf.bak`, `rsyslog.conf.bak` y `smbd.service.bak`. |
+| Routine-operation backup | It is the copy a script takes of one specific file right before modifying it, to allow the change to be undone. It is stored next to the original file with the `.bak` suffix, and only one copy is kept. If the `.bak` already exists, it is not replaced, so it holds the file from before the first installation.<br><br>Some examples are `smb.conf.bak`, `rsyslog.conf.bak` and `smbd.service.bak`. | Es una copia que un script realiza de un archivo concreto justo antes de modificarlo, para permitir deshacer el cambio. Se almacena junto al archivo original con el sufijo `.bak` y solo se conserva una copia. Si el `.bak` ya existe, no se reemplaza, así que guarda el archivo anterior a la primera instalación.<br><br>Algunos ejemplos son `smb.conf.bak`, `rsyslog.conf.bak` y `smbd.service.bak`. |
 
 ### Project logs
 

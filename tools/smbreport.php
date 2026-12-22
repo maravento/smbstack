@@ -7,6 +7,10 @@
 // Reads the NUL-delimited "size, path" list that smbreport.sh pipes in
 // from find, and prints the JSON report. Uses SHARED_PATH, TOP_ROWS, TOP_FILES.
 
+// Use the server time zone; an unknown zone keeps the PHP setting.
+$system_zone = preg_replace('#^.*/zoneinfo/#', '', (string)@readlink('/etc/localtime'));
+if (@timezone_open($system_zone)) date_default_timezone_set($system_zone);
+
 $data = stream_get_contents(STDIN);
 $parts = explode("\0", $data);
 $pairs = intdiv(count($parts), 2);

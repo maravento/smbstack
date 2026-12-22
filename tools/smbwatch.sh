@@ -156,7 +156,6 @@ set_env_var() {
 # Move a newly created file to the recycle folder when it exceeds the limit
 handle_new_file() {
     local new_file="$1"
-    sleep 1
 
     [ ! -e "$new_file" ] && return
 
@@ -627,12 +626,13 @@ run_daemon() (
     # The root watcher is not recursive and shares the pipe, so --stop ends
     # both watchers with the same process group.
     {
-        inotifywait -m -r -e create -e close_write -e moved_to --no-newline --format '%e|%w%f%0' "${watch_dirs[@]}" 202>&- 2>>"$log_file" &
+        inotifywait -m -r -e create -e close_write -e moved_to --no-newline --timefmt %s --format '%T|%e|%w%f%0' "${watch_dirs[@]}" 202>&- 2>>"$log_file" &
         if (( ${#root_allow[@]} > 0 )); then
-            inotifywait -m -e create -e close_write -e moved_to --no-newline --format '%e|%w%f%0' "$root_path" 202>&- 2>>"$log_file" &
+            inotifywait -m -e create -e close_write -e moved_to --no-newline --timefmt %s --format '%T|%e|%w%f%0' "$root_path" 202>&- 2>>"$log_file" &
         fi
-        wait
-    } 202>&- | while IFS='|' read -r -d '' event_name new_file; do
+        wait -n
+        kill $(jobs -p) 2>/dev/null
+    } 202>&- | while IFS='|' read -r -d '' event_time event_name new_file; do
         # a folder moved into the root counts too; below the root it does not
         if [[ "${new_file%/*}" == "$root_path" ]]; then
             handle_root_entry "$new_file"
@@ -643,6 +643,8 @@ run_daemon() (
             CLOSE_WRITE*|MOVED_TO*) ;;
             *)            continue ;;
         esac
+        # wait only while the event is recent, so the writer can finish
+        (( EPOCHSECONDS - event_time > 1 )) || sleep 1
         handle_new_file "$new_file"
     done 202>&- &
 

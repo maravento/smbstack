@@ -176,10 +176,17 @@ build_report() {
 
     # .recycle is pruned, not filtered afterwards: its paths must never reach
     # the report, which is the same rule smbshared.php and smbweb.conf apply
-    if ! find "$SHARED_PATH" -name .recycle -prune -o -type f -printf '%s\0%p\0' \
-        2>/dev/null \
-        | php "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/smbreport.php" \
-        > "$report_tmp"; then
+    local attempt built=false
+    for attempt in 1 2 3; do
+        if find "$SHARED_PATH" -ignore_readdir_race -name .recycle -prune -o -type f -printf '%s\0%p\0' \
+            2>/dev/null \
+            | php "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/smbreport.php" \
+            > "$report_tmp"; then
+            built=true
+            break
+        fi
+    done
+    if ! "$built"; then
         log "ERROR: report not built, previous one kept -abort"
         return 1
     fi

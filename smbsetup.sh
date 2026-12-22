@@ -39,15 +39,15 @@ prompt_smb_net_iface() {
     else
         check_static_lan "$iface_answer" "${lan_cidr_answer%/*}"
     fi
-    local iface_cidr iface_only iface_prefix o1 o2 o3 o4 ip_num mask_num net_num
+    local iface_cidr iface_only iface_prefix octet1 octet2 octet3 octet4 address_number mask_number network_number
     iface_cidr="$lan_cidr_answer"
     iface_only="${iface_cidr%/*}"
     iface_prefix="${iface_cidr#*/}"
-    IFS=. read -r o1 o2 o3 o4 <<< "$iface_only"
-    ip_num=$(( (o1 << 24) + (o2 << 16) + (o3 << 8) + o4 ))
-    mask_num=$(( 0xFFFFFFFF ^ ((1 << (32 - iface_prefix)) - 1) ))
-    net_num=$(( ip_num & mask_num ))
-    net_answer="$(( (net_num >> 24) & 255 )).$(( (net_num >> 16) & 255 )).$(( (net_num >> 8) & 255 )).$(( net_num & 255 ))/$iface_prefix"
+    IFS=. read -r octet1 octet2 octet3 octet4 <<< "$iface_only"
+    address_number=$(( (octet1 << 24) + (octet2 << 16) + (octet3 << 8) + octet4 ))
+    mask_number=$(( 0xFFFFFFFF ^ ((1 << (32 - iface_prefix)) - 1) ))
+    network_number=$(( address_number & mask_number ))
+    net_answer="$(( (network_number >> 24) & 255 )).$(( (network_number >> 16) & 255 )).$(( (network_number >> 8) & 255 )).$(( network_number & 255 ))/$iface_prefix"
     info "Samba network: $net_answer ($iface_answer)"
 }
 
@@ -538,12 +538,12 @@ update_wait_jobs() {
 update_apply() {
     update_preflight
     update_copying=1
-    local i source target mode owner
-    for ((i=0; i<${#update_files[@]}; i+=4)); do
-        source="${update_files[i]}"
-        target="${update_files[i+1]}"
-        mode="${update_files[i+2]}"
-        owner="${update_files[i+3]}"
+    local file_index source target mode owner
+    for ((file_index=0; file_index<${#update_files[@]}; file_index+=4)); do
+        source="${update_files[file_index]}"
+        target="${update_files[file_index+1]}"
+        mode="${update_files[file_index+2]}"
+        owner="${update_files[file_index+3]}"
         if [[ "$mode" == d* ]]; then
             install -d -m "${mode#d}" -o "${owner%:*}" -g "${owner#*:}" -- "$target" \
                 || update_error "cannot prepare directory: $(basename "$target")"
@@ -691,8 +691,11 @@ prepare_recycle() {
 # Publish all tasks defined by this project
 register_project_cron() {
     local shared_path="$1"
+    # The panel cannot always restamp a recycled file: its date folder counts.
+    # Expanded by cron at run time; noon avoids the hour skipped by DST.
+    local recycle_days='$(for day_count in {0..7}; do date -d "12:00 $day_count days ago" +\%Y\%m\%d; done | paste -sd "|")'
     local -a project_cron_lines=(
-        "@weekly root find \"$shared_path/.recycle/\" -depth -mindepth 2 -mtime +6 -delete >/dev/null 2>&1"
+        "@weekly root LC_ALL=C find \"$shared_path/.recycle/\" -depth -mindepth 2 -regextype posix-extended -mtime +6 ! -regex \".*/\.recycle/www-data/($recycle_days)(/.*)?\" -delete >/dev/null 2>&1"
         "@daily root find /var/www/smbstack/.size_cache -name \"*.cache\" -mmin +60 -delete >/dev/null 2>&1"
         "@monthly root $smbstack_tools/smbbk.sh"
         "0 3 * * * root $smbstack_tools/smbreport.sh"
@@ -1017,7 +1020,9 @@ install_script_deps() {
         fi
     done
     (( install_status == 0 )) || return 1
-    log "INFO: Installed: ${missing_pkgs[*]}"
+    for dep_pkg in "${missing_pkgs[@]}"; do
+        log "INFO: installed $dep_pkg"
+    done
 }
 
 # DEPENDENCIES
@@ -1032,7 +1037,9 @@ install_deps() {
     check_ipv4_interfaces
     check_internet
     retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing_pkgs[@]}" || abort "package installation failed -abort"
-    info "Installed: ${missing_pkgs[*]}"
+    for dep_pkg in "${missing_pkgs[@]}"; do
+        log "INFO: installed $dep_pkg"
+    done
 }
 
 # LAN SELECTION
@@ -1242,9 +1249,9 @@ describe_lan_ipv4() {
 
 # Prepare the selected LAN before deployment.
 setup_ipv4_number() {
-    local a b c d
-    IFS=. read -r a b c d <<< "$1"
-    printf '%u\n' "$(( (a << 24) | (b << 16) | (c << 8) | d ))"
+    local octet1 octet2 octet3 octet4
+    IFS=. read -r octet1 octet2 octet3 octet4 <<< "$1"
+    printf '%u\n' "$(( (octet1 << 24) | (octet2 << 16) | (octet3 << 8) | octet4 ))"
 }
 
 setup_lan_mask() {
@@ -2133,7 +2140,7 @@ EOF
 /var/log/lpr.log
 /var/log/cron.log
 {
-    su syslog adm
+    su root adm
     rotate 4
     weekly
     missingok
@@ -2141,7 +2148,7 @@ EOF
     compress
     delaycompress
     sharedscripts
-    create 0644 syslog adm
+    create 0640 syslog adm
     postrotate
         /usr/lib/rsyslog/rsyslog-rotate
     endscript
@@ -2177,6 +2184,8 @@ EOF
         err "[1/2] no IPv4 address on $iface_answer"
         abort "[2/2] check the interface and run again -abort"
     fi
+    configure_samba_account
+
     # Drop any prior Listen line for this port (a stale IP or a bare
     # "Listen <port>") before adding the current ones.
     sed -i -E "/^Listen [^[:space:]]*:${default_panel_port}\$/d; /^Listen ${default_panel_port}\$/d" /etc/apache2/ports.conf
@@ -2194,8 +2203,6 @@ EOF
     if ! systemctl restart smbd winbind rsyslog apache2; then
         abort "restart smbd winbind rsyslog apache2 failed -abort"
     fi
-
-    configure_samba_account
 
     # TRUSTED_PROXIES: used by web/smbshared.php to decide whether the
     # CF-Connecting-IP / X-Forwarded-For headers can be trusted when

@@ -9,6 +9,10 @@
 //
 ////////////////////////////////////////////////////////////////////////////////
 
+// Use the server time zone; an unknown zone keeps the PHP setting.
+$system_zone = preg_replace('#^.*/zoneinfo/#', '', (string)@readlink('/etc/localtime'));
+if (@timezone_open($system_zone)) date_default_timezone_set($system_zone);
+
 // CSRF protection: no login is required by design (this is a guest-access
 // LAN share), but every state-changing form still carries a per-session
 // token so a POST can only succeed if it was actually loaded from this
@@ -255,6 +259,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_FILES['upload']) || isset(
         } else {
             $failed++;
         }
+    }
+    // PHP drops the files over max_file_uploads without an error
+    if (!$tree) {
+        $failed += max(0, (int) ($_POST['upload_count'] ?? 0) - $count);
     }
     if ($tree) {
         $upload_msg = $failed > 0 || $skipped > 0
@@ -577,7 +585,6 @@ if ($total_size === null) {
         }
 
         .header h1 { color: white; font-size: var(--fs-xl); font-weight: 600; display: flex; align-items: center; gap: var(--sp-2); margin: 0 auto; }
-        .header-meta { display: none; }
 
         /* ── Dark mode ────────────────────────────────────────────────── */
         body.dark { background: #0f1117; color: #e2e8f0; }
@@ -651,8 +658,6 @@ if ($total_size === null) {
         .btn-success:hover { background: #15803d; }
         .btn-secondary { background: #64748b; color: white; }
         .btn-secondary:hover { background: #475569; }
-        .btn-warning   { background: #d97706; color: white; }
-        .btn-warning:hover { background: #b45309; }
         .btn-danger    { background: #dc2626; color: white; }
         .btn-danger:hover { background: #b91c1c; }
 
@@ -857,6 +862,7 @@ if ($total_size === null) {
 <div class="upload-area" id="upload-area" ondragover="event.preventDefault();this.classList.add('drag-over')" ondragleave="this.classList.remove('drag-over')" ondrop="handleUploadDrop(event)">
     <form method="POST" enctype="multipart/form-data" id="upload-form" onsubmit="return handleUploadSubmit(event)">
         <input type="hidden" name="csrf_token" value="<?= htmlspecialchars($csrf_token) ?>">
+        <input type="hidden" name="upload_count" value="0">
         <label class="btn btn-secondary" style="cursor:pointer;margin:0">
             📂 <span data-i18n="selectFilesOrFolder">Select Files or Folder</span>
             <input type="file" name="upload[]" id="upload-input" required multiple style="display:none" onchange="resetUploadTree(this)">
@@ -1159,6 +1165,7 @@ function handleUploadSubmit(e) {
     var progressBar = document.getElementById('upload-progress-bar');
 
     var data = new FormData(form);
+    data.set('upload_count', data.getAll('upload[]').length);
     var url = new URL(window.location.href);
     url.searchParams.delete('msg');
     var tree = uploadTree;
@@ -1185,7 +1192,7 @@ function handleUploadSubmit(e) {
         alert(message);
     }
     xhr.onload = function() {
-        if (xhr.status === 413 || (tree && xhr.status === 200
+        if (xhr.status === 413 || (xhr.status === 200
             && (!xhr.responseURL || !new URL(xhr.responseURL).searchParams.has('msg')))) {
             uploadFailed(t('uploadRejected'));
         } else if (xhr.status >= 400) {

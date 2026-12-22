@@ -13,6 +13,10 @@ if (PHP_SAPI !== 'cli') {
     die("This diagnostic script is for command-line use only.\n");
 }
 
+// Use the server time zone; an unknown zone keeps the PHP setting.
+$system_zone = preg_replace('#^.*/zoneinfo/#', '', (string)@readlink('/etc/localtime'));
+if (@timezone_open($system_zone)) date_default_timezone_set($system_zone);
+
 $LOG_FILE = '/var/log/samba/log.audit';
 
 // MAX_LOG_LINES: same value smbapi.php reads from smbstack.env (installer

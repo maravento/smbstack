@@ -110,12 +110,6 @@ FILE: web/smbaudit.html
             font-weight: 500;
         }
 
-        .header-records {
-            color: #a0aec0;
-            font-size: var(--fs-xxs);
-            margin-top: var(--sp-1);
-        }
-
         .records-counter {
             background: white;
             padding: var(--sp-2) var(--sp-4);
@@ -449,10 +443,6 @@ FILE: web/smbaudit.html
             .filters-row .btn {
                 flex: 0 1 auto;
                 min-width: 110px; /* Slightly more compact buttons */
-            }
-
-            .refresh-controls {
-                flex: 0 1 auto;
             }
         }
     </style>
@@ -880,7 +870,7 @@ FILE: web/smbaudit.html
             document.getElementById('nextPage').disabled = currentPage === totalPages;
             document.getElementById('lastPage').disabled = currentPage === totalPages;
 
-            if (totalPages > 1) {
+            if (filteredLogs.length > 50) {
                 document.getElementById('paginationSection').classList.remove('hidden');
             } else {
                 document.getElementById('paginationSection').classList.add('hidden');
