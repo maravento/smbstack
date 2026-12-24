@@ -121,7 +121,7 @@ smbstack/
 │   └── commonveto.txt              # Samba veto list [0644 root:root]
 │
 ├── conf/                           # Samba, rsyslog and Apache configuration
-│   ├── fullaudit.conf              # deployed to: /etc/rsyslog.d/fullaudit.conf [0644 root:root]
+│   ├── fullaudit.conf              # deployed to: /etc/rsyslog.d/49-fullaudit.conf [0644 root:root]
 │   ├── smb.conf                    # deployed to: /etc/samba/smb.conf [0644 root:root]
 │   └── smbweb.conf                 # deployed to: /etc/apache2/sites-available/smbweb.conf [0644 root:root]
 │
@@ -302,13 +302,14 @@ sudo bash smbsetup.sh
 
 | File | `--update` | `--uninstall` |
 |------|-----------|---------------|
-| `conf/smb.conf` | ⛔ not touched (user-customized) | ⛔ preserved (contains user data); see the note below |
-| `/etc/rsyslog.conf`, `/etc/logrotate.d/samba`, `/etc/logrotate.d/rsyslog`, `/lib/systemd/system/smbd.service` | ⛔ not touched | ⛔ preserved; see the note below |
+| `conf/smb.conf` | ⛔ not touched (user-customized) | ⛔ preserved (contains user data); the veto list is copied into it; see the note below |
+| `/etc/rsyslog.conf`, `/etc/logrotate.d/samba`, `/etc/logrotate.d/rsyslog` | ⛔ not touched | ⛔ preserved; see the note below |
+| `/etc/default/samba` | ⛔ content preserved; adds `SMBDOPTIONS` and `WINBINDOPTIONS`, empty, if missing | ⛔ preserved |
 | `/etc/logrotate.d/apache2` | ✅ overwritten | ⛔ preserved |
 | `/etc/php/*/apache2/conf.d/99-project-php-hardening.ini` (sets `file_uploads = Off` for every Apache site; only the SMBStack panel enables uploads) | ⛔ not touched | ⛔ preserved |
-| `conf/fullaudit.conf` | ⛔ not touched (user-customized) | ✅ removed |
+| `conf/fullaudit.conf` | ⛔ content not touched (user-customized); renamed to `49-fullaudit.conf` if it has the previous name | ⛔ preserved; `smb.conf` keeps recording to `log.audit` |
 | `conf/smbweb.conf` | Preserved; VirtualHost ports set to `SMB_PANEL_PORT` | ✅ removed |
-| `acl/commonveto.txt` | ⛔ content not touched; owner and mode repaired | ✅ removed |
+| `acl/commonveto.txt` | ⛔ content not touched; owner and mode repaired | ✅ removed, after copying it into `smb.conf` |
 | `web/i18n.js` | ✅ overwritten | ✅ removed |
 | `web/index.php` | ✅ overwritten | ✅ removed |
 | `web/smbaudit.html` | ✅ overwritten | ✅ removed |
@@ -339,20 +340,20 @@ sudo bash smbsetup.sh
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <code>--uninstall</code> removes all of SMBStack, including <code>smbstack.env</code>. Samba and rsyslog stay, with <code>smb.conf</code>, <code>rsyslog.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> and <code>smbd.service</code> as SMBStack left them. The shared folder and the <code>smbguest</code> user also stay. They hold user data.<br><br>It lists the Samba accounts of the server, except <code>smbguest</code>, and asks which ones to remove: numbers separated by commas, <code>all</code>, or Enter for none. Only the Samba account is removed; the Linux user and its files stay.
+      Shows a warning with everything that will be deleted, asks to proceed and then requires typing <code>YES</code> in uppercase. Any other answer cancels the whole uninstall.<br><br><code>--uninstall</code> removes all of SMBStack, including <code>smbstack.env</code>. Samba and rsyslog stay, with <code>smb.conf</code>, <code>rsyslog.conf</code>, the audit rule <code>/etc/rsyslog.d/49-fullaudit.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> and <code>/etc/default/samba</code> as SMBStack left them. The veto list is copied into <code>smb.conf</code>, so the share keeps blocking the same extensions. If this fails, the uninstall stops before removing SMBStack. The shared folder and the <code>smbguest</code> user also stay. They hold user data.<br><br>It lists the Samba accounts of the server, except <code>smbguest</code>, and asks which ones to remove: numbers separated by commas, <code>all</code>, or Enter for none. Only the Samba account is removed; the Linux user and its files stay.
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <code>--uninstall</code> elimina todo SMBStack, incluido <code>smbstack.env</code>. Samba y rsyslog quedan, con <code>smb.conf</code>, <code>rsyslog.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> y <code>smbd.service</code> tal como los dejó SMBStack. También quedan la carpeta compartida y el usuario <code>smbguest</code>. Contienen datos del usuario.<br><br>Muestra las cuentas de Samba del servidor, excepto <code>smbguest</code>, y pregunta cuáles borrar: números separados por comas, <code>all</code> para todas, o Enter para ninguna. Solo se borra la cuenta de Samba; el usuario de Linux y sus archivos se quedan.
+      Muestra una advertencia con todo lo que se eliminará, pide confirmar y luego exige escribir <code>YES</code> en mayúsculas. Cualquier otra respuesta cancela toda la desinstalación.<br><br><code>--uninstall</code> elimina todo SMBStack, incluido <code>smbstack.env</code>. Samba y rsyslog quedan, con <code>smb.conf</code>, <code>rsyslog.conf</code>, la regla de auditoría <code>/etc/rsyslog.d/49-fullaudit.conf</code>, <code>logrotate.d/samba</code>, <code>logrotate.d/rsyslog</code> y <code>/etc/default/samba</code> tal como los dejó SMBStack. La lista de extensiones se copia dentro de <code>smb.conf</code>, así que la compartida sigue bloqueando las mismas. Si esto falla, la desinstalación se detiene antes de eliminar SMBStack. También quedan la carpeta compartida y el usuario <code>smbguest</code>. Contienen datos del usuario.<br><br>Muestra las cuentas de Samba del servidor, excepto <code>smbguest</code>, y pregunta cuáles borrar: números separados por comas, <code>all</code> para todas, o Enter para ninguna. Solo se borra la cuenta de Samba; el usuario de Linux y sus archivos se quedan.
     </td>
   </tr>
 </table>
 
 | Command | Description | Descripción |
 |---|---|---|
-| `sudo cp -f /etc/samba/smb.conf.bak /etc/samba/smb.conf`<br>`sudo cp -f /etc/logrotate.d/samba.bak /etc/logrotate.d/samba`<br>`sudo cp -f /lib/systemd/system/smbd.service.bak /lib/systemd/system/smbd.service`<br>`sudo systemctl daemon-reload && sudo systemctl restart smbd` | Keep Samba with its original files | Conservar Samba con sus archivos originales |
+| `sudo cp -f /etc/samba/smb.conf.bak /etc/samba/smb.conf`<br>`sudo cp -f /etc/logrotate.d/samba.bak /etc/logrotate.d/samba`<br>`sudo systemctl restart smbd` | Keep Samba with its original files | Conservar Samba con sus archivos originales |
 | `sudo sed -i 's/\bsmbguest\b/NEW_USER/g' /etc/samba/smb.conf`<br>`sudo systemctl restart smbd` | Keep the current `smb.conf` and replace `smbguest` with another user | Conservar el `smb.conf` actual y reemplazar `smbguest` por otro usuario |
 | `sudo pdbedit -x smbguest`<br>`sudo setfacl -x u:smbguest /home/LOCAL_USER`<br>`sudo userdel smbguest` | Remove `smbguest`. The current `smb.conf` uses `smbguest` for guest access to the share. Before removing it, either restore the original `smb.conf` or replace `smbguest` with another user in `smb.conf`, so that `smb.conf` no longer uses it. If you remove it first, guest access to the share stops working | Eliminar `smbguest`. El `smb.conf` actual usa `smbguest` para el acceso de invitados a la compartida. Antes de eliminarlo, restaura el `smb.conf` original o reemplaza `smbguest` por otro usuario en `smb.conf`, para que `smb.conf` ya no lo use. Si lo eliminas antes, el acceso de invitados a la compartida deja de funcionar |
-| `sudo systemctl stop smbd nmbd winbind`<br>`sudo apt purge --auto-remove samba samba-common samba-common-bin smbclient winbind cifs-utils`<br>`sudo rm -rf /etc/samba /var/lib/samba /var/log/samba /var/cache/samba` | Remove Samba completely, with every Samba configuration, account and log on the server | Eliminar Samba por completo, con toda su configuración, cuentas y logs del servidor |
+| `sudo systemctl stop smbd nmbd winbind`<br>`sudo apt purge --auto-remove samba samba-common samba-common-bin smbclient winbind cifs-utils`<br>`sudo rm -rf /etc/samba /etc/default/samba /var/lib/samba /var/log/samba /var/cache/samba`<br>`sudo rm -f /etc/rsyslog.d/49-fullaudit.conf`<br>`sudo systemctl restart rsyslog` | Remove Samba completely, with every Samba configuration, account and log on the server | Eliminar Samba por completo, con toda su configuración, cuentas y logs del servidor |
 | `sudo cp -f /etc/rsyslog.conf.bak /etc/rsyslog.conf`<br>`sudo cp -f /etc/logrotate.d/rsyslog.bak /etc/logrotate.d/rsyslog`<br>`sudo systemctl restart rsyslog` | Restore rsyslog. It is the system logger: restore it, do not remove it | Restaurar rsyslog. Es el registro del sistema: se restaura, no se elimina |
 | `sudo rm -rf /home/LOCAL_USER/shared` | Remove the shared folder and its data | Eliminar la carpeta compartida y sus datos |
 
@@ -423,11 +424,12 @@ sudo bash smbsetup.sh --status
 | Description | File |
 |-------------|------|
 | Samba main config | `/etc/samba/smb.conf` |
-| Audit rsyslog rule | `/etc/rsyslog.d/fullaudit.conf` |
+| Audit rsyslog rule | `/etc/rsyslog.d/49-fullaudit.conf` |
 | Web vhost (audit + shared) | `/etc/apache2/sites-available/smbweb.conf` |
 | Log rotation (Samba logs) | `/etc/logrotate.d/samba` |
 | Log rotation (`smbwatch.sh`) | `/etc/logrotate.d/smbwatch` |
-| Log rotation (Apache logs, `daily`, `rotate 7`) | `/etc/logrotate.d/apache2` |
+| Log rotation (Apache logs, `weekly`, `rotate 7`) | `/etc/logrotate.d/apache2` |
+| Log rotation (system logs, `weekly`, `rotate 7`) | `/etc/logrotate.d/rsyslog` |
 | Install config | `/etc/smbstack/smbstack.env` |
 
 #### smbstack.env keys
@@ -664,9 +666,9 @@ sudo cat /etc/cron.d/smbstack
 
 ---
 
-> The cleanup runs once a week and removes items older than six days, so an item remains in the bin for 7 to almost 14 days, depending on when it was moved there.
+> The cleanup runs once a week and removes items that are seven days old or more, so an item remains in the bin for 7 to almost 14 days, depending on when it was moved there.
 >
-> Como la limpieza se ejecuta una vez por semana y elimina elementos con más de seis días, estos permanecen en la papelera entre 7 y casi 14 días, según cuándo se hayan movido allí.
+> Como la limpieza se ejecuta una vez por semana y elimina elementos con siete días o más, estos permanecen en la papelera entre 7 y casi 14 días, según cuándo se hayan movido allí.
 
 ### Full Audit
 
@@ -685,7 +687,7 @@ sudo cat /etc/cron.d/smbstack
 
 | Parameter | Value | Description | Descripción |
 |-----------|-------|-------------|-------------|
-| `full_audit:logfile` | `/var/log/samba/log.audit` | Destination log file, written via the rsyslog rule in `/etc/rsyslog.d/fullaudit.conf`. | Archivo de log de destino, escrito mediante la regla rsyslog en `/etc/rsyslog.d/fullaudit.conf`. |
+| `full_audit:logfile` | `/var/log/samba/log.audit` | Destination log file, written via the rsyslog rule in `/etc/rsyslog.d/49-fullaudit.conf`. | Archivo de log de destino, escrito mediante la regla rsyslog en `/etc/rsyslog.d/49-fullaudit.conf`. |
 | `full_audit:prefix` | `%I\|%m\|%S` | Fields prepended to each log entry: `%I` = client IP address, `%m` = client machine name, `%S` = share name. | Campos que se anteponen a cada entrada del log: `%I` = IP del cliente, `%m` = nombre del equipo cliente, `%S` = nombre del share. |
 | `full_audit:success` | `mkdirat renameat unlinkat pwrite` | VFS operations logged when they succeed. See table below. | Operaciones VFS que se registran cuando tienen éxito. Ver tabla a continuación. |
 | `full_audit:failure` | `none` | No failed operations are logged. | No se registran operaciones fallidas. |
@@ -706,10 +708,10 @@ sudo cat /etc/cron.d/smbstack
 <table width="100%">
   <tr>
     <td style="width: 50%; vertical-align: top;">
-      <ul> <li><strong><code>renameat</code> format:</strong> recorded as <code>source_path|destination_path</code>. This operation does not appear for recycle bin operations.</li> <li><strong>Recycled vs. permanently deleted:</strong> <code>unlinkat</code> does not allow telling both operations apart, since <code>vfs_full_audit</code> intercepts the call before <code>vfs_recycle</code> redirects it. To determine what happened, check the <code>.recycle/</code> directory on the filesystem.</li> <li><strong><code>pwrite</code> source:</strong> it can be recorded both by Samba (SMB clients) and by <code>smbshared.php</code> (uploads from the web interface, which do not go through <code>smbd</code>). To tell them apart, check the syslog <code>$user</code> field before <code>smbd_audit:</code>; the web interface always records it as <code>www-data</code>.</li> </ul>
+      <ul> <li><strong><code>renameat</code> format:</strong> recorded as <code>source_path|destination_path</code>. This operation does not appear for recycle bin operations.</li> <li><strong>Recycled vs. permanently deleted:</strong> <code>unlinkat</code> does not allow telling both operations apart, since <code>vfs_full_audit</code> intercepts the call before <code>vfs_recycle</code> redirects it. To determine what happened, check the <code>.recycle/</code> directory on the filesystem.</li> <li><strong><code>pwrite</code> source:</strong> it can be recorded both by Samba (SMB clients) and by <code>smbshared.php</code> (uploads from the web interface, which do not go through <code>smbd</code>). To tell them apart, check the syslog <code>$user</code> field before <code>smbd_audit:</code>; the web interface always records it as <code>www-data</code>.</li> <li><strong><code>aio write size = 0</code>:</strong> required so that large files are recorded. With another value, Samba writes large blocks through <code>pwrite_recv</code>, which is not audited. <code>--update</code> does not change <code>smb.conf</code>: on an existing server, edit the line and run <code>systemctl restart smbd</code>.</li> <li><strong>Copies made by the server:</strong> when a client asks Samba to copy a file inside the shared folder, the copy is not recorded.</li> <li><strong><code>/var/log/syslog</code>:</strong> audit entries go only to <code>log.audit</code>. If the server forwards <code>/var/log/syslog</code> to another server, they are not included.</li> </ul>
     </td>
     <td style="width: 50%; vertical-align: top;">
-      <ul> <li><strong>Formato de <code>renameat</code>:</strong> se registra como <code>ruta_origen|ruta_destino</code>. Esta operación no aparece en las operaciones de la papelera de reciclaje.</li> <li><strong>Reciclado vs. eliminación permanente:</strong> <code>unlinkat</code> no permite distinguir entre ambas operaciones, ya que <code>vfs_full_audit</code> intercepta la llamada antes de que <code>vfs_recycle</code> la redirija. Para determinar qué ocurrió, comprueba el directorio <code>.recycle/</code> en el sistema de archivos.</li> <li><strong>Origen de <code>pwrite</code>:</strong> puede ser registrado tanto por Samba (clientes SMB) como por <code>smbshared.php</code> (subidas desde la interfaz web, que no pasan por <code>smbd</code>). Para distinguirlos, revisa el campo <code>$user</code> de syslog antes de <code>smbd_audit:</code>; la interfaz web siempre lo registra como <code>www-data</code>.</li> </ul>
+      <ul> <li><strong>Formato de <code>renameat</code>:</strong> se registra como <code>ruta_origen|ruta_destino</code>. Esta operación no aparece en las operaciones de la papelera de reciclaje.</li> <li><strong>Reciclado vs. eliminación permanente:</strong> <code>unlinkat</code> no permite distinguir entre ambas operaciones, ya que <code>vfs_full_audit</code> intercepta la llamada antes de que <code>vfs_recycle</code> la redirija. Para determinar qué ocurrió, comprueba el directorio <code>.recycle/</code> en el sistema de archivos.</li> <li><strong>Origen de <code>pwrite</code>:</strong> puede ser registrado tanto por Samba (clientes SMB) como por <code>smbshared.php</code> (subidas desde la interfaz web, que no pasan por <code>smbd</code>). Para distinguirlos, revisa el campo <code>$user</code> de syslog antes de <code>smbd_audit:</code>; la interfaz web siempre lo registra como <code>www-data</code>.</li> <li><strong><code>aio write size = 0</code>:</strong> necesario para que se registren los archivos grandes. Con otro valor, Samba escribe los bloques grandes mediante <code>pwrite_recv</code>, que no se audita. <code>--update</code> no cambia <code>smb.conf</code>: en un servidor ya instalado, edite la línea y ejecute <code>systemctl restart smbd</code>.</li> <li><strong>Copias hechas por el servidor:</strong> cuando un cliente pide a Samba copiar un archivo dentro de la carpeta compartida, la copia no se registra.</li> <li><strong><code>/var/log/syslog</code>:</strong> los registros de auditoría van solo a <code>log.audit</code>. Si el servidor reenvía <code>/var/log/syslog</code> a otro servidor, no se incluyen.</li> </ul>
     </td>
   </tr>
 </table>
@@ -909,7 +911,7 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 |---|---|
 | **Steps**. `--restore` lists the backups by date and asks you to choose one; Enter cancels. It shows what it replaces and asks you to type `RESTORE`. It then makes a new backup and stops if that fails. SMBstack must be installed. It works even if `smbstack.env` is missing or damaged. | **Pasos**. `--restore` lista las copias por fecha y pide elegir una; Enter cancela. Muestra lo que reemplaza y pide escribir `RESTORE`. Después crea una copia nueva y se detiene si falla. SMBstack debe estar instalado. Funciona aunque `smbstack.env` falte o esté dañado. |
 | **Restored**. `/etc/smbstack`, `/var/www/smbstack`, `smb.conf`, `smbweb.conf`, the `rsyslog` audit rule, the project `logrotate` and cron files, and `smbwatch` with its folder list. Shared folders added to `smb.conf` after the backup are lost. | **Se restaura**. `/etc/smbstack`, `/var/www/smbstack`, `smb.conf`, `smbweb.conf`, la regla de auditoría de `rsyslog`, los archivos de `logrotate` y cron del proyecto, y `smbwatch` con su lista de carpetas. Se pierden las carpetas compartidas añadidas a `smb.conf` después de la copia. |
-| **Not restored**. Samba accounts and passwords, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, and the Samba and rsyslog log rotation. The current disk usage report is kept. Files that exist now and are not in the backup are kept. | **No se restaura**. Las cuentas y contraseñas de Samba, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, y la rotación de registros de Samba y rsyslog. Se conserva el informe de uso de disco actual. Los archivos que existen hoy y no están en la copia se conservan. |
+| **Not restored**. Samba accounts and passwords, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, and the Samba and rsyslog log rotation. The current disk usage report is kept. Files that exist now and are not in the backup are kept. The panel keeps its current port, even if the backup has another one. | **No se restaura**. Las cuentas y contraseñas de Samba, `smbbk.sh`, `ports.conf`, `rsyslog.conf`, `smbd.service`, y la rotación de registros de Samba y rsyslog. Se conserva el informe de uso de disco actual. Los archivos que existen hoy y no están en la copia se conservan. El panel conserva su puerto actual, aunque la copia tenga otro. |
 | **smbwatch**. If the backup includes it, it is enabled and started, even if it was uninstalled later. If the backup does not include it, an installed `smbwatch` stays stopped and a warning asks you to run its `--install`. | **smbwatch**. Si la copia lo incluye, se activa y se inicia, aunque se haya desinstalado después. Si la copia no lo incluye, el `smbwatch` instalado queda detenido y un aviso pide ejecutar su `--install`. |
 | **Refused**. A damaged backup, one with unexpected files, one whose `smbstack.env` is invalid or has another `BACKUP_DIR`, one with an invalid `smb.conf`, or one whose user, shared folder or LAN IP does not exist on this server. | **Se rechaza**. Una copia dañada, una con archivos inesperados, una cuyo `smbstack.env` es inválido o tiene otro `BACKUP_DIR`, una con un `smb.conf` inválido, o una cuyo usuario, carpeta compartida o IP LAN no existe en este servidor. |
 | **Interruption**. Samba restarts, so open files are disconnected for a few seconds. If the restore fails, the message says what to do: repeat it, or choose a known good backup. After a failed restore the chosen backup is kept, so there can be more than three until the next backup or restore that ends well. | **Interrupción**. Samba se reinicia, así que los archivos abiertos se desconectan unos segundos. Si la restauración falla, el mensaje indica qué hacer: repetirla o elegir una copia que haya funcionado. Tras una restauración fallida se conserva la copia elegida; puede haber más de tres hasta el siguiente respaldo o restauración que termine bien. |
@@ -927,7 +929,7 @@ sudo /etc/smbstack/tools/smbwatch.sh --uninstall
 | Type | Description | Descripción |
 |---|---|---|
 | Project backup | It is a copy of SMBstack's configuration intended for the administrator. It is stored in `/etc/bak/smbstack`, includes a timestamp in its name and up to three copies are kept.<br><br>Only `smbbk.sh` creates project backups. `smbsetup.sh --update` runs `smbbk.sh` before overwriting the application code, instead of keeping a copy of its own. | Es una copia de la configuración de SMBstack destinada al administrador. Se almacena en `/etc/bak/smbstack`, incluye una marca de tiempo en el nombre y se conservan hasta tres copias.<br><br>Solo `smbbk.sh` genera respaldos de proyecto. `smbsetup.sh --update` ejecuta `smbbk.sh` antes de sobrescribir el código de la aplicación, en lugar de mantener una copia propia. |
-| Routine-operation backup | It is the copy a script takes of one specific file right before modifying it, to allow the change to be undone. It is stored next to the original file with the `.bak` suffix, and only one copy is kept. If the `.bak` already exists, it is not replaced, so it holds the file from before the first installation.<br><br>Some examples are `smb.conf.bak`, `rsyslog.conf.bak` and `smbd.service.bak`. | Es una copia que un script realiza de un archivo concreto justo antes de modificarlo, para permitir deshacer el cambio. Se almacena junto al archivo original con el sufijo `.bak` y solo se conserva una copia. Si el `.bak` ya existe, no se reemplaza, así que guarda el archivo anterior a la primera instalación.<br><br>Algunos ejemplos son `smb.conf.bak`, `rsyslog.conf.bak` y `smbd.service.bak`. |
+| Routine-operation backup | It is the copy a script takes of one specific file right before modifying it, to allow the change to be undone. It is stored next to the original file with the `.bak` suffix, and only one copy is kept. If the `.bak` already exists, it is not replaced, so it holds the file from before the first installation.<br><br>Some examples are `smb.conf.bak`, `rsyslog.conf.bak` and `ports.conf.bak`. | Es una copia que un script realiza de un archivo concreto justo antes de modificarlo, para permitir deshacer el cambio. Se almacena junto al archivo original con el sufijo `.bak` y solo se conserva una copia. Si el `.bak` ya existe, no se reemplaza, así que guarda el archivo anterior a la primera instalación.<br><br>Algunos ejemplos son `smb.conf.bak`, `rsyslog.conf.bak` y `ports.conf.bak`. |
 
 ### Project logs
 

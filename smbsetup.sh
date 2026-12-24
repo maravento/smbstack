@@ -304,6 +304,7 @@ PHP_HARDENING
 )
 
 # UPDATE CHECKS
+# Check the files before an update, pause cron and services, and resume them
 update_error() {
     if declare -F err >/dev/null; then
         err "$* -abort"
@@ -767,6 +768,13 @@ retry_cmd() {
     done
 }
 
+# Refresh the package lists once per run, before the first installation
+refresh_packages() {
+    [ -z "${lists_refreshed:-}" ] || return 0
+    lists_refreshed=1
+    retry_cmd "update package lists" apt-get -qq update || log "WARNING: cannot update package lists -alert"
+}
+
 # conflicting packages
 check_conflicts() {
     local role="$1"; shift
@@ -998,6 +1006,7 @@ select_shared_folder() {
 }
 
 # SCRIPT DEPENDENCIES
+# Install the missing packages from the given list and verify each one
 install_script_deps() {
     local dep_pkg install_status=0
     local -a missing_pkgs=()
@@ -1010,6 +1019,7 @@ install_script_deps() {
 
     check_ipv4_interfaces || return 1
     check_internet || return 1
+    refresh_packages
     retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive \
         apt-get install -y "${missing_pkgs[@]}" || install_status=1
 
@@ -1036,6 +1046,7 @@ install_deps() {
     (( ${#missing_pkgs[@]} == 0 )) && return 0
     check_ipv4_interfaces
     check_internet
+    refresh_packages
     retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get install -y "${missing_pkgs[@]}" || abort "package installation failed -abort"
     for dep_pkg in "${missing_pkgs[@]}"; do
         log "INFO: installed $dep_pkg"
@@ -1801,8 +1812,8 @@ check_already_installed() {
 confirm_install_replacements() {
     local existing_config answer
     local -a existing_configs=()
-    for existing_config in /etc/samba/smb.conf /lib/systemd/system/smbd.service \
-        /etc/rsyslog.conf /etc/rsyslog.d/fullaudit.conf \
+    for existing_config in /etc/samba/smb.conf /etc/default/samba \
+        /etc/rsyslog.conf /etc/rsyslog.d/{49-,}fullaudit.conf \
         /etc/logrotate.d/samba /etc/logrotate.d/rsyslog \
         /etc/logrotate.d/apache2 /etc/logrotate.d/smbstack /etc/logrotate.d/smbwatch \
         /etc/apache2/ports.conf /etc/apache2/sites-available/smbweb.conf \
@@ -1823,6 +1834,27 @@ confirm_install_replacements() {
     for existing_config in "${existing_configs[@]}"; do
         [ -f "${existing_config}.bak" ] || cp -p -- "$existing_config" "${existing_config}.bak" \
             || abort "cannot back up $(basename "$existing_config") -abort"
+    done
+}
+
+# rsyslog reads its files by name. The audit rule goes before 50-default.conf,
+# so its entries do not reach /var/log/syslog.
+move_audit_rule() {
+    local old_rule=/etc/rsyslog.d/fullaudit.conf new_rule=/etc/rsyslog.d/49-fullaudit.conf
+    [ -f "$old_rule" ] && [ ! -e "$new_rule" ] || return 0
+    mv "$old_rule" "$new_rule" || { warn "cannot rename the audit rule -alert"; return 0; }
+    systemctl restart rsyslog || warn "cannot restart rsyslog -alert"
+}
+
+# The Samba services read these keys; an empty value adds no options
+set_samba_options() {
+    local option options_file="/etc/default/samba"
+    for option in SMBDOPTIONS WINBINDOPTIONS; do
+        grep -qE "^[[:space:]]*${option}[[:space:]]*=" "$options_file" 2>/dev/null && continue
+        if [ -s "$options_file" ] && [ -n "$(tail -c 1 "$options_file")" ]; then
+            echo >> "$options_file" || return 1
+        fi
+        echo "${option}=" >> "$options_file" || return 1
     done
 }
 
@@ -1860,7 +1892,7 @@ configure_samba_account() {
 }
 
 # APACHE LOGROTATE
-# Apache keeps 14 rotations by default; the projects keep 7
+# Apache rotates daily and keeps 14 by default; the projects, weekly and 7
 set_apache_logrotate() {
     local apache_rotate="/etc/logrotate.d/apache2"
     # Replaced, not edited; the package rotation and reload are kept.
@@ -1870,7 +1902,7 @@ set_apache_logrotate() {
     fi
     if ! cat > "$apache_rotate" <<'EOF'
 /var/log/apache2/*.log {
-    daily
+    weekly
     rotate 7
     compress
     delaycompress
@@ -1946,6 +1978,7 @@ do_install() {
     install_script_deps "${script_deps[@]}" || abort "script dependencies failed -abort"
     install_deps "${component_pkgs[@]}"
     # apache2-doc breaks after apache2 installs or upgrades; reinstall it always
+    refresh_packages
     retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall apache2-doc \
         || abort "cannot reinstall apache2-doc -abort"
 
@@ -1984,8 +2017,7 @@ do_install() {
     chmod 1775 /var/lib/samba/usershares/
     mkdir -p /var/log/samba
 
-    [ -f /lib/systemd/system/smbd.service.bak ] || cp -f /lib/systemd/system/smbd.service{,.bak} &>/dev/null
-    sed -i 's/ \$SMBDOPTIONS//' /lib/systemd/system/smbd.service
+    set_samba_options || warn "cannot write /etc/default/samba -alert"
 
     # samba web viewer and tools
     touch /var/log/samba/log.samba /var/log/samba/log.audit
@@ -2114,13 +2146,14 @@ EOF
     # rsyslog
     [ -f /etc/rsyslog.conf.bak ] || cp -f /etc/rsyslog.conf{,.bak} &>/dev/null
     sed -i -E 's/^(\s*(\$FileOwner|\$FileGroup|\$FileCreateMode|\$DirCreateMode|\$Umask|\$PrivDropToUser|\$PrivDropToGroup)\b.*)/#\1/' /etc/rsyslog.conf
-    cp -f "$conf_dir/fullaudit.conf" /etc/rsyslog.d/fullaudit.conf
-    chmod 644 /etc/rsyslog.d/fullaudit.conf
-    chown root:root /etc/rsyslog.d/fullaudit.conf
+    cp -f "$conf_dir/fullaudit.conf" /etc/rsyslog.d/49-fullaudit.conf
+    chmod 644 /etc/rsyslog.d/49-fullaudit.conf
+    chown root:root /etc/rsyslog.d/49-fullaudit.conf
+    rm -f /etc/rsyslog.d/fullaudit.conf
     usermod -a -G adm www-data
 
-    # Replaced, not edited: repeated runs piled up duplicate su and create
-    # lines. The previous file is kept as .bak in the same path.
+    # Replaced, not edited; the previous file is kept as .bak in the same
+    # path.
     if [ -f /etc/logrotate.d/rsyslog ] && [ ! -f /etc/logrotate.d/rsyslog.bak ]; then
         cp -f /etc/logrotate.d/rsyslog /etc/logrotate.d/rsyslog.bak \
             || warn "cannot back up logrotate.d/rsyslog -alert"
@@ -2141,7 +2174,7 @@ EOF
 /var/log/cron.log
 {
     su root adm
-    rotate 4
+    rotate 7
     weekly
     missingok
     notifempty
@@ -2320,6 +2353,7 @@ do_update() {
     install_deps
     if [ "$apache_missing" = yes ]; then
         # apache2-doc breaks after apache2 installs or upgrades
+        refresh_packages
         retry_cmd "install packages" env DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall apache2-doc \
             || abort "cannot reinstall apache2-doc -abort"
     fi
@@ -2350,6 +2384,7 @@ do_update() {
     update_target "$smbstack_env" 640 root:www-data
     update_target /etc/apache2/ports.conf
     update_target /etc/apache2/sites-available/smbweb.conf
+    update_target /etc/default/samba
     update_preflight
     update_backup "$smbstack_tools/smbbk.sh"
     prepare_recycle "$SHARED_PATH" || update_error "cannot prepare recycle bin"
@@ -2358,6 +2393,8 @@ do_update() {
     update_stop_service apache2
     update_wait_jobs
     update_apply
+    set_samba_options || warn "cannot write /etc/default/samba -alert"
+    move_audit_rule
     # Repair the veto list modes set by --install; the list is never rewritten
     install -d -m 755 -o root -g root "$smbstack_acl" \
         || update_error "cannot set permissions on $smbstack_acl"
@@ -2432,16 +2469,60 @@ choose_samba_accounts() {
     done
 }
 
+# Put the veto list inside smb.conf, which stays after the uninstall.
+# The result must have the same effective settings as before.
+keep_veto_list() {
+    local veto_file="$smbstack_acl/commonveto.txt" smb_conf smb_tmp
+    local include_line="^[[:space:]]*include[[:space:]]*=[[:space:]]*${veto_file}[[:space:]]*\$"
+    smb_conf=$(realpath -e /etc/samba/smb.conf 2>/dev/null) || return 0
+    [ -f "$veto_file" ] && grep -q "$include_line" "$smb_conf" || return 0
+    smb_tmp=$(mktemp "${smb_conf}.XXXXXX") || return 1
+    if cp --attributes-only --preserve=all "$smb_conf" "$smb_tmp" \
+        && awk -v include_line="$include_line" -v veto_file="$veto_file" '
+            $0 !~ include_line { print; next }
+            {
+                while ((read_status = (getline veto_line < veto_file)) > 0) print veto_line
+                if (read_status < 0) exit 1
+                close(veto_file)
+                print ""
+            }' "$smb_conf" > "$smb_tmp" \
+        && diff -q <(testparm -s "$smb_conf" 2>/dev/null | grep -v '^[[:space:]]*include = ') \
+            <(testparm -s "$smb_tmp" 2>/dev/null | grep -v '^[[:space:]]*include = ') >/dev/null \
+        && mv -f "$smb_tmp" "$smb_conf"; then
+        return 0
+    fi
+    rm -f "$smb_tmp"
+    return 1
+}
+
 do_uninstall() {
     [ -f "$smbstack_env" ] || abort "SMBStack is not installed -abort"
     load_smbstack_env "$smbstack_env" "$env_keys" \
         || abort "cannot read smbstack.env -abort"
     local answer
-    read -r -p "Remove SMBStack? [y/N]: " answer || answer=""
+    echo "This will permanently remove:"
+    echo "- $smbstack_www: web panel"
+    echo "- $smbstack_etc: settings, tools and veto list"
+    echo "- smbwatch.service, Apache site, cron entries and project logs"
+    echo "A backup is taken with smbbk.sh before anything is removed"
+    echo "The shared folder and smbguest are NOT touched"
+    echo "smb.conf stays; the veto list is copied into it"
+    echo "The audit rule stays; smb.conf keeps recording to log.audit"
+    echo "/etc/bak is NOT touched"
+    echo "Package dependencies are NOT removed"
+    echo "Samba accounts are asked for separately"
+    read -r -p "Proceed with uninstall? This cannot be undone. [y/N]: " answer || answer=""
     case "${answer,,}" in
         y|yes) ;;
         *) info "uninstall cancelled"; log "INFO: smbsetup done"; exit 0 ;;
     esac
+    echo "Final confirmation required"
+    read -r -p "Type word YES (uppercase) to remove smbstack: " answer || answer=""
+    if [[ "$answer" != YES ]]; then
+        info "uninstall cancelled"
+        log "INFO: smbsetup done"
+        exit 0
+    fi
     local -a remove_accounts=()
     choose_samba_accounts
     local config_lock="/var/lock/smbstack-smbwatch-config.lock"
@@ -2461,6 +2542,8 @@ do_uninstall() {
     else
         abort "smbbk.sh: missing or not executable -abort"
     fi
+
+    keep_veto_list || abort "cannot keep the veto list in smb.conf -abort"
 
     local account_name
     for account_name in "${remove_accounts[@]}"; do
@@ -2499,16 +2582,14 @@ do_uninstall() {
     # administrative tree: tools, veto list and install config
     rm -rf "$smbstack_etc"
 
-    # rsyslog
-    rm -f /etc/rsyslog.d/fullaudit.conf
-
     # logrotate
     rm -f /etc/logrotate.d/smbstack && info "Removed /etc/logrotate.d/smbstack"
     rm -f /etc/logrotate.d/smbwatch && info "Removed /etc/logrotate.d/smbwatch"
     rm -f -- /var/log/smbstack.log /var/log/smbstack.log.* /var/log/smbwatch.log /var/log/smbwatch.log.* && info "Removed smbstack and smbwatch logs"
 
-    # smb.conf, rsyslog.conf, logrotate.d/samba and rsyslog and smbd.service
-    # stay as they are: they may hold user data. Their .bak copies remain.
+    # smb.conf, with the veto list inside it, its audit rule in rsyslog.d,
+    # default/samba, rsyslog.conf, logrotate.d/samba and rsyslog stay: they may
+    # hold user data. Their .bak copies remain.
 
     # cron entries
     rm -f /etc/cron.d/smbstack /etc/cron.d/smbstack.update-disabled

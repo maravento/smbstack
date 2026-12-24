@@ -57,7 +57,7 @@ if ! flock -n 200; then
 fi
 
 # dependencies
-for dep_pkg in zip unzip iproute2 coreutils findutils util-linux cron diffutils grep; do
+for dep_pkg in zip unzip iproute2 libc-bin coreutils findutils util-linux cron diffutils grep; do
     if [[ "$(dpkg-query -W -f='${Status}' "$dep_pkg" 2>/dev/null)" != *"ok installed"* ]]; then
         log "ERROR: dependency '$dep_pkg' is not installed -abort"
         exit 1
@@ -198,7 +198,7 @@ do_backup() {
         /var/lib/samba/private \
         /etc/apache2/sites-available/smbweb.conf \
         /etc/apache2/ports.conf \
-        /etc/rsyslog.d/fullaudit.conf \
+        /etc/rsyslog.d/49-fullaudit.conf \
         /etc/rsyslog.conf \
         /etc/logrotate.d/samba \
         /etc/logrotate.d/smbwatch \
@@ -267,6 +267,28 @@ do_backup() {
     fi
 }
 
+# keep_port <apache site> <env file> <env key>
+# ports.conf is not restored: use the current port that Apache listens on
+keep_port() {
+    local site="$1" env_file="$2" env_key="$3" port
+    for port in \
+        "$(sed -nE 's/^[[:space:]]*<VirtualHost[[:space:]]+[^>]*:([0-9]+)>.*/\1/p' "$site" 2>/dev/null | head -n 1)" \
+        "$(sed -n "s/^${env_key}=//p" "$env_file" 2>/dev/null | head -n 1)"; do
+        [[ "$port" =~ $UH_UINT ]] || continue
+        grep -qE "^[[:space:]]*Listen[[:space:]]+([^[:space:]]+:)?${port}([[:space:]]|$)" \
+            /etc/apache2/ports.conf 2>/dev/null || continue
+        if [ -f "${stage}${site}" ]; then
+            sed -i -E "0,/^[[:space:]]*<VirtualHost/s/^([[:space:]]*<VirtualHost[[:space:]]+[^>]*:)[0-9]+>/\1${port}>/" \
+                "${stage}${site}" || return 1
+        fi
+        sed -i "s/^${env_key}=.*/${env_key}=${port}/" "${stage}${env_file}" || return 1
+        printf -v "$env_key" '%s' "$port"
+        return 0
+    done
+    return 0
+}
+
+
 # Restore one backup chosen from the list. A new backup is made first.
 do_restore() {
     local copies=() entries=() copy_name stamp choice confirm entry copy_index stage
@@ -333,7 +355,7 @@ do_restore() {
         exit 1
     fi
     # Entries a backup may hold; anything else stops the restore
-    allowed='^(var/www/smbstack/.*|etc/smbstack/.*|etc/samba/smb\.conf|var/lib/samba/private/.*|etc/apache2/(sites-available/smbweb|ports)\.conf|etc/rsyslog\.d/fullaudit\.conf|etc/rsyslog\.conf|etc/logrotate\.d/(samba|smbwatch|smbstack|rsyslog)|(usr/)?lib/systemd/system/smbd\.service|etc/systemd/system/smbwatch\.service|etc/cron\.d/smbstack|tmp/tmp\.[A-Za-z0-9]+)$'
+    allowed='^(var/www/smbstack/.*|etc/smbstack/.*|etc/samba/smb\.conf|var/lib/samba/private/.*|etc/apache2/(sites-available/smbweb|ports)\.conf|etc/rsyslog\.d/(49-)?fullaudit\.conf|etc/rsyslog\.conf|etc/logrotate\.d/(samba|smbwatch|smbstack|rsyslog)|(usr/)?lib/systemd/system/smbd\.service|etc/systemd/system/smbwatch\.service|etc/cron\.d/smbstack|tmp/tmp\.[A-Za-z0-9]+)$'
     mapfile -t entries < <(unzip -Z1 "${restore_tmp}/copy.zip")
     for entry in "${entries[@]}"; do
         if [[ "$entry" =~ (^|/)\.\.(/|$) ]] || ! [[ "$entry" =~ $allowed ]]; then
@@ -386,6 +408,18 @@ do_restore() {
     find "$stage" \( -path "${stage}/var/www/smbstack/.size_cache" \
         -o -path "${stage}/var/www/smbstack/.size_cache/*" \) -delete
     find "$stage" -path "${stage}${installed_path}" -delete
+    # Older backups hold the audit rule under its previous name
+    if [ -f "${stage}/etc/rsyslog.d/fullaudit.conf" ] \
+        && ! mv -f "${stage}/etc/rsyslog.d/fullaudit.conf" "${stage}/etc/rsyslog.d/49-fullaudit.conf"; then
+        log "ERROR: [1/2] cannot rename the audit rule of the backup"
+        log "ERROR: [2/2] the restore was not started -abort"
+        exit 1
+    fi
+    if ! keep_port /etc/apache2/sites-available/smbweb.conf "$smbstack_env" SMB_PANEL_PORT; then
+        log "ERROR: [1/2] cannot keep the current port"
+        log "ERROR: [2/2] the restore was not started -abort"
+        exit 1
+    fi
 
     echo ""
     echo "This replaces smb.conf, the SMBStack configuration and code and its web"
@@ -434,7 +468,7 @@ do_restore() {
         /var/www/smbstack \
         /etc/samba/smb.conf \
         /etc/apache2/sites-available/smbweb.conf \
-        /etc/rsyslog.d/fullaudit.conf \
+        /etc/rsyslog.d/49-fullaudit.conf \
         /etc/logrotate.d/smbwatch \
         /etc/logrotate.d/smbstack \
         /etc/cron.d/smbstack \
